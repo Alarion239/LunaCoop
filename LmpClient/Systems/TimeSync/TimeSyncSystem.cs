@@ -172,10 +172,13 @@ namespace LmpClient.Systems.TimeSync
                 {
                     Time.timeScale = 1;
                 }
-                if (SharedWarpController.Active && Math.Abs(currentError) > SharedMaxSkewMsError)
+                if (SharedWarpController.Active && Math.Abs(currentError) > SharedMaxSkewMsError && Math.Abs(currentError) < MaxPhysicsClockMsError
+                    && !SimulatingOwnVesselInPhysics())
                 {
                     //LunaCoop: after a stall (loading a vessel, a hitch) get back on the shared clock at once instead of
-                    //running the game fast for seconds; replicas and the other player's view depend on it.
+                    //running the game fast for seconds. Not while this game flies a vessel in physics: a vessel does
+                    //not move during a clock jump, so its stream would show it stopping; catching up by running
+                    //slightly fast keeps its flight continuous for the other player.
                     LunaLog.Log($"[LMP] Shared time: rejoining the shared clock (was {currentError:F0} ms off)");
                     SetGameTime(targetTime);
                 }
@@ -258,6 +261,21 @@ namespace LmpClient.Systems.TimeSync
         /// <summary>
         /// Here we adjust the GAME timescale and make the game goes faster or slower
         /// </summary>
+        /// <summary>True if this game is simulating (not replaying) an unpacked vessel it holds the update lock for.</summary>
+        private static bool SimulatingOwnVesselInPhysics()
+        {
+            if (!HighLogic.LoadedSceneIsFlight) return false;
+            var me = SettingsSystem.CurrentSettings.PlayerName;
+            foreach (var v in FlightGlobals.VesselsLoaded)
+            {
+                if (v == null || v.packed) continue;
+                if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me)) continue;
+                if (Coop.CoopReplicaSystem.Singleton.IsDriving(v.id)) continue;
+                return true;
+            }
+            return false;
+        }
+
         private static void SkewClock()
         {
             var timeWarpRate = (float)Math.Pow(2, -CurrentErrorSec);

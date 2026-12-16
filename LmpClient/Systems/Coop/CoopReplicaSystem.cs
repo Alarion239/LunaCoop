@@ -60,6 +60,7 @@ namespace LmpClient.Systems.Coop
             public Snapshot Shown;
             /// <summary>Body-fixed position last placed (diagnostics: how far something else moved it since).</summary>
             public Vec3d LastAppliedPos;
+            public bool LoggedPackedCoM;
             public bool HasShown;
             public Quatd BlendRot = Quatd.Identity;
             public float BlendStartRealtime = -1f;
@@ -318,6 +319,12 @@ namespace LmpClient.Systems.Coop
                     if (vessel.packed)
                     {
                         CoopFrames.ApplyPacked(vessel, body, pose);
+                        r.LastAppliedPos = pose.Pos;
+                        if (!r.LoggedPackedCoM)
+                        {
+                            r.LoggedPackedCoM = true;
+                            LunaLog.Log($"[Coop] Placing packed {vessel.vesselName} through its orbit (parts={vessel.parts.Count} localCoM={vessel.localCoM} root={vessel.rootPart?.partInfo?.name})");
+                        }
                         continue;
                     }
                     CoopFrames.Apply(vessel, body, pose, physics);

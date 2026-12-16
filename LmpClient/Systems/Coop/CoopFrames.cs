@@ -1,4 +1,4 @@
-using LmpCommon.Coop;
+﻿using LmpCommon.Coop;
 using UnityEngine;
 
 namespace LmpClient.Systems.Coop
@@ -124,12 +124,17 @@ namespace LmpClient.Systems.Coop
             }
 
             var pos = (Vector3)worldPos;
+            // Part layout relative to the current root. orgPos/orgRot are relative to the root at assembly, which a
+            // freshly separated stage may not have been: measure from the root's own entry so stale values cancel.
+            var root = vessel.rootPart;
+            var rootOrgPos = root != null ? root.orgPos : Vector3.zero;
+            var rootOrgRotInv = root != null ? Quaternion.Inverse(root.orgRot) : Quaternion.identity;
             for (var i = 0; i < vessel.parts.Count; i++)
             {
                 var part = vessel.parts[i];
                 if (part == null) continue;
-                var partRot = worldRot * part.orgRot;
-                var offset = worldRot * part.orgPos;
+                var partRot = worldRot * (rootOrgRotInv * part.orgRot);
+                var offset = worldRot * (rootOrgRotInv * (part.orgPos - rootOrgPos));
                 var partPos = pos + offset;
                 part.partTransform.rotation = partRot;
                 if (vessel.packed || part.physicalSignificance == Part.PhysicalSignificance.FULL)
