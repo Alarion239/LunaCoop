@@ -204,8 +204,6 @@ namespace LmpClient.Systems.CoopDev
                         var path = Path.Combine(MainSystem.KspPath, arg);
                         if (!File.Exists(path)) return "no craft at " + path;
                         var craftNode = ConfigNode.Load(path);
-                        var manifest = VesselCrewManifest.FromConfigNode(craftNode);
-                        manifest = HighLogic.CurrentGame.CrewRoster.DefaultCrewForVessel(craftNode, manifest);
                         // Like KSP's "launch site not clear" recovery: remove leftovers nobody controls first.
                         foreach (var left in Coop.CoopLaunchSite.VesselsAt("LaunchPad"))
                         {
@@ -222,6 +220,9 @@ namespace LmpClient.Systems.CoopDev
                             VesselRemoveSystem.Singleton.MessageSender.SendVesselRemove(left.Id, true, "launch site clear");
                             VesselRemoveSystem.Singleton.KillVessel(left.Id, true, "launch site clear");
                         }
+                        // Pick the crew after recovering leftovers, so their kerbals are free again.
+                        var manifest = VesselCrewManifest.FromConfigNode(craftNode);
+                        manifest = HighLogic.CurrentGame.CrewRoster.DefaultCrewForVessel(craftNode, manifest);
                         FlightDriver.StartWithNewLaunch(path, "Squad/Flags/default", "LaunchPad", manifest);
                         var refusal = LmpClient.Harmony.FlightDriver_StartWithNewLaunch.LastRefusal;
                         return refusal != null ? "launch refused: " + refusal : "launching " + arg;

@@ -40,5 +40,16 @@ namespace ServerTest
             var dead = new[] { "name = Bob Kerman", "state = Dead" };
             Assert.IsTrue(CoopSaveSystem.Unassign(dead).SequenceEqual(dead));
         }
+    
+
+        [TestMethod]
+        public void MissingKerbalAboardAVesselStaysAssigned()
+        {
+            const string kerbal = "name = Jebediah Kerman\r\ntype = Crew\r\nstate = Missing\r\nCAREER_LOG\r\n{\r\n\tstate = Missing\r\n}\r\n";
+            var kept = KerbalSystem.KeepAssignedIfAboard(kerbal, true);
+            StringAssert.Contains(kept, "\r\nstate = Assigned\r\n");
+            StringAssert.Contains(kept, "\tstate = Missing", "sub-nodes untouched");
+            Assert.AreSame(kerbal, KerbalSystem.KeepAssignedIfAboard(kerbal, false), "really missing kerbals stay missing");
+        }
     }
 }
