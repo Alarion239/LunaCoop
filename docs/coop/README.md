@@ -1,0 +1,99 @@
+# LunaCoop
+
+LunaCoop is a fork of Luna Multiplayer (LMP) for playing Kerbal Space Program together **as a crew**. Both players
+share one clock and see the same ship. One player flies it while the other watches the real controls. The controls
+can be handed back and forth mid-flight.
+
+## What it changes compared to LMP
+
+| | LMP | LunaCoop |
+|---|---|---|
+| Time | Each player in their own "subspace" | One shared clock; warping is a request everyone follows |
+| Other player's ship | Position updates, visible jumps | Smooth replay at 25 Hz, predicted to the present (centimetre-level at 100–250 ms ping) |
+| Engines, throttle, SAS | Mostly invisible | Engine flames, throttle, SAS/RCS, stage and stick shown live |
+| Flying together | Spectate only | **Take control** / **Release control** mid-flight, no visible jump |
+| Different ships | Yes | Yes: each player simulates the vessel they control and replays the other's (e.g. one flies the booster back while the other flies the upper stage) |
+
+There is a single simulator per vessel: whoever holds the controls runs its physics, and everyone else replays it.
+Two physics engines never disagree about the same ship.
+
+## Install
+
+Both players need the LunaCoop client. The host also needs the LunaCoop server. The client does not work with a
+stock LMP server, and the stock LMP client does not work with a LunaCoop server.
+
+### Client (each player, macOS or Windows)
+
+1. Close KSP and back up `GameData/LunaMultiplayer` if you have stock LMP installed.
+2. Unzip `LunaCoop-GameData.zip`. Copy its `GameData/LunaMultiplayer` and `GameData/000_Harmony` folders into
+   KSP's `GameData` folder, replacing the old ones. On macOS that is
+   `~/Library/Application Support/Steam/steamapps/common/Kerbal Space Program/GameData`.
+3. Your LMP settings (player name, server list) live in `GameData/LunaMultiplayer/Data` and are kept.
+
+### Server (host)
+
+Requires the .NET 10 runtime.
+
+1. Unzip `LunaCoop-Server.zip` somewhere, e.g. `~/LunaCoopServer`.
+2. To keep your current world, stop the old server, back it up, then copy its `Universe` folder and `Config` folder
+   into the new server folder.
+3. In `Config/WarpSettings.xml`, set `<WarpMode>Shared</WarpMode>` (the default for new configs).
+4. Start it: `cd ~/LunaCoopServer && dotnet Server.dll` (stop with Ctrl+C so it saves).
+
+Port forwarding and playit.gg work exactly as with LMP (UDP, default port 8800).
+
+## Playing
+
+The **LunaCoop** window opens by itself once you join a co-op server. It sits at the top right; drag it anywhere.
+
+- **Shared time** shows the shared clock and who is warping. Any player can warp, and everyone follows. Warp is held
+  at 1x while any player's ship is under thrust or in atmosphere, and the window says why. **Stop warp** stops it
+  for everyone.
+- **Flying together:** one player launches. The other goes to the Tracking Station (or switches vessel in flight)
+  and picks that ship. The ship then shows "<name> is flying - you are copilot", with the pilot's throttle, SAS mode,
+  RCS, stick and lit engines.
+  - **Take control** asks the pilot for the controls. The handover is instant, and the ship keeps flying with no jump.
+  - **Release control to copilot** hands the controls to whoever is watching.
+- **Different ships:** after staging, the copilot can switch to the separated stage and press **Take control**.
+  From then on each game flies its own vessel and shows the other one live.
+- **Link** shows your ping. The details show how far behind each replayed ship is drawn and how it is predicted
+  forward.
+
+## How it works (short)
+
+- Pilot sends 25 snapshots/s of the vessel in the body-fixed frame (unreliable UDP; newest wins).
+- Copilot buffers them, interpolates (Hermite, velocities taken from the path), and plays them back slightly behind
+  real time. The delay adapts to the measured jitter, and the result is projected forward to the present using the
+  path's velocity and acceleration. Physics rigidbodies are moved too, so collisions and the camera behave.
+- Cockpit state (throttle, stick, SAS, engines on/off) is sent on change and 4×/s otherwise. It is applied to the
+  replica, so its engines show flames and it reacts as the pilot's ship does.
+- Handover: the new pilot continues from the state it was already showing (centimetre-accurate). The old pilot
+  switches to replaying it from its own recent history, so neither side sees a jump.
+
+## Measured (two KSP copies on one Mac, network simulated by the server)
+
+| Network | Replica error (mean / p99) | Handover step | Smoothness vs local physics (p95 accel) |
+|---|---|---|---|
+| none | 3–4 cm / 15–30 cm | 1–2 cm | — |
+| 60–100 ms one-way, 1% loss | 1 cm / 3–15 cm | 1–4 cm | 14 vs 11 m/s² |
+| 150–250 ms, 3% loss | 1–5 cm / 10–50 cm | 1–4 cm | 19 vs 12 m/s² |
+
+Measured on a rocket under full thrust at 150–400 m/s.
+
+## Known limits
+
+- When a new vessel appears on the other player's screen (e.g. right after staging), it can snap into place once.
+- Vessels far apart (outside the 2.5 km physics range) use LMP's normal sync.
+- Kerbals on EVA are streamed like any vessel, but this hasn't been tuned or tested yet.
+- Both players must run the same LunaCoop build.
+
+## Developing
+
+- `Scripts/coop-build.sh` builds the client (Mono msbuild) and server (.NET) and packages `dist/`.
+  `--deploy A B` installs into the test copies under `~/KSP-test`.
+- Unit tests: `dotnet test LmpCommonTest` (snapshot buffer, prediction, delay estimator, message round-trips).
+- Test harness: create `GameData/LunaMultiplayer/Data/coop-dev.txt` (add `autoconnect` to join automatically). The
+  game then reads commands from `coop-cmd.txt` and writes `coop-status.txt`, and `track <sec>` logs positions for
+  error analysis. Without that file the harness is inactive.
+- The test server is a Debug build, so `Config/DebugSettings.xml` (`MinSimulatedLatencyMs`,
+  `MaxSimulatedRandomLatencyMs`, `SimulatedLossChance`) simulates a bad network.

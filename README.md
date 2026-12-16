@@ -1,3 +1,5 @@
+> **LunaCoop fork:** shared-clock co-op flying with smooth replicas and take/release control. See [docs/coop/README.md](docs/coop/README.md).
+
 <p align="center">
     <img src="../master/External/logo.png" alt="Luna multiplayer logo"/>
     <a href="https://www.youtube.com/watch?v=rmJL_c-EJK8"><img src="https://img.youtube.com/vi/rmJL_c-EJK8/0.jpg" alt="Video" height="187" width="250"/></a>    
