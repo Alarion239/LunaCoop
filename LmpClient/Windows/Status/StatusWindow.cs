@@ -1,4 +1,4 @@
-﻿using LmpClient.Base;
+using LmpClient.Base;
 using LmpClient.Systems.SettingsSys;
 using LmpClient.Systems.Warp;
 using LmpClient.Utilities;
@@ -11,6 +11,9 @@ namespace LmpClient.Windows.Status
 {
     public partial class StatusWindow : Window<StatusWindow>
     {
+        /// <summary>Where this window is on screen (the co-op window keeps clear of it).</summary>
+        public Rect ScreenRect => WindowRect;
+
         #region Fields
 
         #region Public

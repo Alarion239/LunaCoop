@@ -128,11 +128,17 @@ namespace LmpClient.Windows.Coop
 
         protected override void DrawGui()
         {
-            WindowRect = FixWindowPos(GUILayout.Window(6750 + MainSystem.WindowOffset, WindowRect, DrawContent, "LunaCoop", LayoutOptions));
+            if (!_userMoved) Place();
+            var before = WindowRect.position;
+            WindowRect = FixWindowPos(GUILayout.Window(6750 + MainSystem.WindowOffset, WindowRect, DrawContent, "LunaCoop", _windowStyle, LayoutOptions));
+            if (Event.current.rawType == EventType.MouseDrag && WindowRect.position != before) _userMoved = true;
         }
 
         protected override void DrawWindowContent(int windowId)
         {
+            // Paint a solid background under the content (KSP's window frame is see-through).
+            if (_background != null && Event.current.type == EventType.Repaint)
+                GUI.DrawTexture(new Rect(2, 18, WindowRect.width - 4, WindowRect.height - 20), _background, ScaleMode.StretchToFill, false);
             GUI.DragWindow(MoveRect);
             GUILayout.BeginVertical();
 
@@ -181,8 +187,46 @@ namespace LmpClient.Windows.Coop
             GUILayout.EndVertical();
         }
 
+        private GUIStyle _windowStyle;
+        private Texture2D _background;
+        private bool _userMoved;
+
+        /// <summary>
+        /// Top right, clear of LMP's status window (otherwise that one draws over this): above it when there is
+        /// room, else beside it. Once the player drags this window it stays where they put it.
+        /// </summary>
+        private void Place()
+        {
+            var x = Screen.width * 0.9f - WindowWidth;
+            var y = 45f;
+            var status = Status.StatusWindow.Singleton;
+            if (status.Display)
+            {
+                var s = status.ScreenRect;
+                var height = Math.Max(WindowRect.height, 220f);
+                if (s.y - y >= height + 5)
+                {
+                    x = s.xMax - WindowWidth;
+                }
+                else
+                {
+                    x = s.x - WindowWidth - 8;
+                    y = Math.Max(y, s.y);
+                }
+            }
+            WindowRect.x = Mathf.Max(0, x);
+            WindowRect.y = y;
+        }
+
         public override void SetStyles()
         {
+            // KSP's window background is see-through; over the busy flight view (and other LMP windows) that is hard
+            // to read, so use the same frame with a solid background.
+            _background = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            _background.SetPixel(0, 0, new Color(0.09f, 0.10f, 0.11f, 1f));
+            _background.Apply();
+            _windowStyle = new GUIStyle(Skin.window);
+
             // Top right, above LMP's own status window (which sits centred on the right edge).
             WindowRect = new Rect(Screen.width * 0.9f - WindowWidth, 45, WindowWidth, WindowHeight);
             MoveRect = new Rect(0, 0, int.MaxValue, TitleHeight);
