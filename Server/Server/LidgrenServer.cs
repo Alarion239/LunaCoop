@@ -1,4 +1,4 @@
-﻿using Lidgren.Network;
+using Lidgren.Network;
 using LmpCommon;
 using LmpCommon.Enums;
 using LmpCommon.Message.Data.MasterServer;
@@ -56,6 +56,18 @@ namespace Server.Server
             ServerContext.Config.MaximumConnections = GeneralSettings.SettingsStore.MaxPlayers;
             ServerContext.Config.PingInterval = (float)TimeSpan.FromMilliseconds(ConnectionSettings.SettingsStore.HearbeatMsInterval).TotalSeconds;
             ServerContext.Config.ConnectionTimeout = (float)TimeSpan.FromMilliseconds(ConnectionSettings.SettingsStore.ConnectionMsTimeout).TotalSeconds;
+
+#if DEBUG
+            // Network condition simulation from DebugSettings.xml (Lidgren only supports it in debug builds).
+            // It applies to everything the server sends, i.e. to the whole relay path between two players.
+            ServerContext.Config.SimulatedLoss = DebugSettings.SettingsStore.SimulatedLossChance / 100f;
+            ServerContext.Config.SimulatedDuplicatesChance = DebugSettings.SettingsStore.SimulatedDuplicatesChance / 100f;
+            ServerContext.Config.SimulatedMinimumLatency = DebugSettings.SettingsStore.MinSimulatedLatencyMs / 1000f;
+            ServerContext.Config.SimulatedRandomLatency = DebugSettings.SettingsStore.MaxSimulatedRandomLatencyMs / 1000f;
+            if (ServerContext.Config.SimulatedMinimumLatency > 0 || ServerContext.Config.SimulatedLoss > 0)
+                LunaLog.Warning($"Simulating network: latency {DebugSettings.SettingsStore.MinSimulatedLatencyMs}+{DebugSettings.SettingsStore.MaxSimulatedRandomLatencyMs}ms, " +
+                                $"loss {DebugSettings.SettingsStore.SimulatedLossChance}%");
+#endif
 
             if (LunaNetUtils.IsUdpPortInUse(ServerContext.Config.Port))
             {

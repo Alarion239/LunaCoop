@@ -266,6 +266,8 @@ namespace LmpClient.Systems.Coop
             if (!Enabled || !HighLogic.LoadedSceneIsFlight) return;
             foreach (var r in Replicas.Values)
             {
+                // Decide here too: the frame the controls pass to another player must already be drawn from the stream.
+                if (!r.Driving) UpdateDrivingState(r);
                 if (!r.Driving || r.FlyByWireVessel == null) continue;
                 var vessel = r.FlyByWireVessel;
                 if (!vessel.loaded || vessel.packed) continue;
