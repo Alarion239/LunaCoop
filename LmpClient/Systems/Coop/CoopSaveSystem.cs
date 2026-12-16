@@ -71,6 +71,7 @@ namespace LmpClient.Systems.Coop
             public bool SeatPilot;
             public float ReconnectAt;
             public float SeatSince = -1f;
+            public float Started;
             /// <summary>"VAB" or "SPH": this game opens the editor with the craft of <see cref="EditorVessel"/>.</summary>
             public string Editor;
             public Guid EditorVessel;
@@ -80,6 +81,46 @@ namespace LmpClient.Systems.Coop
         private static readonly Dictionary<Guid, ConfigNode> Crafts = new Dictionary<Guid, ConfigNode>();
 
         private static PendingReload _reload;
+
+        private static Texture2D _overlayTexture;
+        private static GUIStyle _overlayTitle, _overlayText;
+
+        /// <summary>
+        /// A loading screen over everything while a shared save loads, so the trip through the main menu and the
+        /// Space Center reads as loading rather than being thrown out of the game. Called from MainSystem.OnGUI.
+        /// </summary>
+        public static void DrawOverlay()
+        {
+            var r = _reload;
+            if (r == null) return;
+            if (_overlayTexture == null)
+            {
+                _overlayTexture = new Texture2D(1, 1);
+                _overlayTexture.SetPixel(0, 0, new Color(0.04f, 0.05f, 0.07f, 0.96f));
+                _overlayTexture.Apply();
+                _overlayTitle = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.92f, 0.93f, 0.95f) } };
+                _overlayText = new GUIStyle(GUI.skin.label) { fontSize = 14, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.72f, 0.74f, 0.77f) } };
+            }
+            var screen = new Rect(0, 0, Screen.width, Screen.height);
+            GUI.Window(6752 + MainSystem.WindowOffset, screen, id =>
+            {
+                GUI.DrawTexture(screen, _overlayTexture, ScaleMode.StretchToFill, true);
+                var dots = new string('.', 1 + (int)(Time.realtimeSinceStartup * 2) % 3);
+                GUI.Label(new Rect(0, Screen.height * 0.42f, Screen.width, 36), $"Going back to {r.SaveName}", _overlayTitle);
+                GUI.Label(new Rect(0, Screen.height * 0.42f + 40, Screen.width, 24), OverlayStep(r) + dots, _overlayText);
+                GUI.Label(new Rect(0, Screen.height * 0.42f + 66, Screen.width, 24), $"{Time.realtimeSinceStartup - r.Started:0} s", _overlayText);
+            }, string.Empty, GUIStyle.none);
+            GUI.BringWindowToFront(6752 + MainSystem.WindowOffset);
+        }
+
+        private static string OverlayStep(PendingReload r)
+        {
+            if (HighLogic.LoadedScene != GameScenes.MAINMENU && MainSystem.NetworkState <= ClientState.Disconnected) return "Leaving the current game";
+            if (MainSystem.NetworkState <= ClientState.Disconnected) return "Waiting for the server to restore the world";
+            if (MainSystem.NetworkState < ClientState.Running) return MainSystem.Singleton.Status;
+            if (r.Editor != null) return $"Opening the {r.Editor}";
+            return r.SeatVessel != Guid.Empty ? (r.SeatPilot ? "Returning to your ship" : "Waiting for the pilot to board") : "Loading the Space Center";
+        }
 
         /// <summary>Shown in the co-op window while a load is in progress.</summary>
         public static string ReloadStatus => _reload == null ? null : $"Loading \"{_reload.SaveName}\"...";
@@ -344,7 +385,10 @@ namespace LmpClient.Systems.Coop
                 SaveName = string.IsNullOrEmpty(d.Name) ? "the save" : d.Name,
                 SeatVessel = d.VesselId,
                 SeatPilot = d.SeatPilot,
-                ReconnectAt = Time.realtimeSinceStartup + 6f
+                // The server restores about a second after both games have left; if it isn't done yet it turns
+                // the handshake away and we retry.
+                ReconnectAt = Time.realtimeSinceStartup + 2.5f,
+                Started = Time.realtimeSinceStartup
             };
             if (!string.IsNullOrEmpty(d.Text))
             {
@@ -365,7 +409,7 @@ namespace LmpClient.Systems.Coop
             if (HighLogic.LoadedScene == GameScenes.MAINMENU && MainSystem.NetworkState <= ClientState.Disconnected)
             {
                 if (Time.realtimeSinceStartup < r.ReconnectAt || LastEndpoints == null) return;
-                r.ReconnectAt = Time.realtimeSinceStartup + 20f; // retry if this attempt fails
+                r.ReconnectAt = Time.realtimeSinceStartup + 3f; // retry if this attempt fails or is turned away
                 LunaLog.Log("[Coop] Reconnecting after loading a shared save");
                 NetworkConnection.ConnectToServer(LastEndpoints, LastPassword ?? string.Empty);
                 return;

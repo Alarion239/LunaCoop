@@ -74,6 +74,7 @@ namespace LmpClient.Network
             Systems.Coop.CoopSaveSystem.LastPassword = password;
 
             MainSystem.NetworkState = ClientState.Connecting;
+            Systems.Network.NetworkSystem.Singleton.SyncAtFullSpeed();
 
             SystemBase.TaskFactory.StartNew(() =>
             {
