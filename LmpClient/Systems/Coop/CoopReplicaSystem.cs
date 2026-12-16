@@ -364,8 +364,13 @@ namespace LmpClient.Systems.Coop
             if (vessel.packed || vessel.mainBody.flightGlobalsIndex != r.BodyIndex) return;
             if (!TryGetPresentPose(r, out var target, out _)) return;
             var current = CoopFrames.Capture(vessel, target.Ut);
+            // Inside a physics step the rigidbodies still hold the previous step's state (the game clock has already
+            // advanced): move it to the current time before measuring the gap.
+            if (Time.inFixedTimeStep)
+                current = SnapshotBuffer.Extrapolate(current, TimeWarp.fixedDeltaTime);
             var offset = current.Pos - target.Pos;
             if (offset.Length > 30) return;
+            LunaLog.Log($"[Coop] Blending {vessel.vesselName} into the stream over {BlendTime}s (gap {offset.Length:F2} m)");
             r.BlendPos = offset;
             r.BlendRot = (current.Rot * target.Rot.Conjugate).Normalized;
             r.BlendStartRealtime = Time.realtimeSinceStartup;
