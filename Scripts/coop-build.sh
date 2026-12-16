@@ -68,6 +68,8 @@ if [[ "${1:-}" == "--deploy" ]]; then
     rsync -a "$GD/000_Harmony/" "$KSP/GameData/000_Harmony/"
     echo "== Deployed client to $KSP"
   done
-  rsync -a "$DIST/Server/" "$TEST_ROOT/server/"
-  echo "== Deployed server to $TEST_ROOT/server"
+  # The test server runs a Debug build so that it can simulate lag and loss (see DebugSettings.xml).
+  "$DOTNET" build Server/Server.csproj -c Debug -v:q -nologo | grep -E "error|Build succeeded" || true
+  rsync -a --exclude Config --exclude Universe --exclude logs --exclude '*.pid' "Server/bin/Debug/net10.0/" "$TEST_ROOT/server/"
+  echo "== Deployed debug server to $TEST_ROOT/server (restart it to load)"
 fi
