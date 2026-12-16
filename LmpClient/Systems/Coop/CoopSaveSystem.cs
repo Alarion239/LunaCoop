@@ -108,7 +108,11 @@ namespace LmpClient.Systems.Coop
                 var dots = new string('.', 1 + (int)(Time.realtimeSinceStartup * 2) % 3);
                 GUI.Label(new Rect(0, Screen.height * 0.42f, Screen.width, 36), $"Going back to {r.SaveName}", _overlayTitle);
                 GUI.Label(new Rect(0, Screen.height * 0.42f + 40, Screen.width, 24), OverlayStep(r) + dots, _overlayText);
-                GUI.Label(new Rect(0, Screen.height * 0.42f + 66, Screen.width, 24), $"{Time.realtimeSinceStartup - r.Started:0} s", _overlayText);
+                var elapsed = Time.realtimeSinceStartup - r.Started;
+                GUI.Label(new Rect(0, Screen.height * 0.42f + 66, Screen.width, 24), $"{elapsed:0} s", _overlayText);
+                // Never trap the player behind the loading screen: if it drags on, offer a way out.
+                if (elapsed > 30f && GUI.Button(new Rect((Screen.width - 160) / 2f, Screen.height * 0.42f + 100, 160, 28), "Stop waiting"))
+                    GiveUp("Stopped waiting for the shared save. Connect again from the server list.");
             }, string.Empty, GUIStyle.none);
             GUI.BringWindowToFront(6752 + MainSystem.WindowOffset);
         }
@@ -402,10 +406,24 @@ namespace LmpClient.Systems.Coop
             MainSystem.Singleton.ForceQuit = true;
         }
 
+        private static void GiveUp(string why)
+        {
+            if (_reload == null) return;
+            LunaLog.LogWarning($"[Coop] Gave up returning after loading \"{_reload.SaveName}\": {why}");
+            _reload = null;
+            Post(why, 10f);
+        }
+
         /// <summary>After a load: reconnect from the main menu, then return to the ship this game was on.</summary>
         private void DriveReload()
         {
             var r = _reload;
+            // A server that never comes back (or a lost connection) must not leave the game stuck loading.
+            if (Time.realtimeSinceStartup - r.Started > 120f)
+            {
+                GiveUp("Couldn't get back to the server after loading the shared save. Connect again from the server list.");
+                return;
+            }
             if (HighLogic.LoadedScene == GameScenes.MAINMENU && MainSystem.NetworkState <= ClientState.Disconnected)
             {
                 if (Time.realtimeSinceStartup < r.ReconnectAt || LastEndpoints == null) return;
