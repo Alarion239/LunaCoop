@@ -299,7 +299,7 @@ namespace LmpClient.Systems.CoopDev
                     foreach (var p in v.parts)
                         foreach (var e in p.FindModulesImplementing<ModuleEngines>())
                             if (e.EngineIgnited && e.finalThrust > 0) flames++;
-                    sb.AppendLine($"vessel id={v.id} name={v.vesselName} packed={v.packed} lat={v.latitude.ToString("F6", inv)} lon={v.longitude.ToString("F6", inv)} alt={v.altitude.ToString("F2", inv)} srfVel={v.srf_velocity.magnitude.ToString("F2", inv)} thrustingEngines={flames}");
+                    sb.AppendLine($"vessel id={v.id} name={v.vesselName} packed={v.packed} lat={v.latitude.ToString("F6", inv)} lon={v.longitude.ToString("F6", inv)} alt={v.altitude.ToString("F2", inv)} srfVel={v.srf_velocity.magnitude.ToString("F2", inv)} thrustingEngines={flames} parts={v.parts.Count}");
                 }
             }
 

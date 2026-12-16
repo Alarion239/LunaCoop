@@ -78,6 +78,33 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
+        /// Places a packed (on rails) vessel: sets its orbit from the body-fixed state so KSP's own rails propagation
+        /// and the eventual unpacking continue from it, then lays out the parts.
+        /// </summary>
+        public static void ApplyPacked(Vessel vessel, CelestialBody body, Snapshot s)
+        {
+            var rootPos = BodyToWorldPos(body, ToD(s.Pos));
+            var worldRot = BodyToWorldRot(body, ToQ(s.Rot));
+            var comOffset = (QuaternionD)worldRot * (Vector3d)vessel.localCoM;
+            var comPos = rootPos + comOffset;
+            var srfAngVelWorld = BodyToWorldDir(body, ToD(s.AngVel));
+            var srfVelAtCom = BodyToWorldDir(body, ToD(s.Vel)) + Vector3d.Cross(srfAngVelWorld, comOffset);
+            var inertialVel = srfVelAtCom + body.getRFrmVel(comPos);
+
+            if (vessel.orbitDriver != null && vessel.mainBody == body)
+            {
+                var ut = Planetarium.GetUniversalTime();
+                vessel.orbitDriver.orbit.UpdateFromStateVectors((comPos - body.position).xzy, inertialVel.xzy, body, ut);
+                vessel.orbitDriver.updateFromParameters();
+            }
+            else
+            {
+                vessel.SetPosition(comPos - comOffset);
+            }
+            Apply(vessel, body, s, false);
+        }
+
+        /// <summary>
         /// Places every part of a loaded vessel rigidly at the given body-fixed pose and gives the rigidbodies the
         /// matching world velocities, so the physics step between our updates moves them along the same path.
         /// </summary>

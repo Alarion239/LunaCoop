@@ -41,6 +41,11 @@ namespace Server.Command.Command
             {
                 if (vesselKeyVal.Value.Fields.GetSingle("type").Value.ToLower() == "debris")
                 {
+                    // LunaCoop: leave debris that a player is simulating right now (it is near them, e.g. a booster
+                    // being flown back), otherwise it would vanish from under them. It is cleaned once they leave.
+                    if (LockSystem.LockQuery.UpdateLockExists(vesselKeyVal.Key) || LockSystem.LockQuery.ControlLockExists(vesselKeyVal.Key))
+                        continue;
+
                     LunaLog.Normal($"Removing debris vessel: {vesselKeyVal.Key}");
 
                     VesselStoreSystem.RemoveVessel(vesselKeyVal.Key);

@@ -51,6 +51,16 @@ namespace LmpClient.Systems.Coop
             public float LastReceiveRealtime;
             public CoopCockpit Cockpit;
             public bool Driving;
+            /// <summary>
+            /// Correction still being blended out after replay started (where the vessel was minus where the stream
+            /// put it), so switching to replay never shows a jump.
+            /// </summary>
+            public Vec3d BlendPos;
+            /// <summary>The pose shown last (after smoothing), for easing toward each new prediction.</summary>
+            public Snapshot Shown;
+            public bool HasShown;
+            public Quatd BlendRot = Quatd.Identity;
+            public float BlendStartRealtime = -1f;
             /// <summary>Realtime of the last physics frame this game placed the vessel from the stream.</summary>
             public float LastPhysicsDriveRealtime = -1f;
             public SampleKind LastKind;
@@ -227,6 +237,8 @@ namespace LmpClient.Systems.Coop
                 r.FlyByWireVessel = vessel;
                 r.FlyByWire = st => { if (r.Driving && r.Cockpit != null) r.Cockpit.ApplyTo(st); };
                 vessel.OnFlyByWire += r.FlyByWire;
+                r.HasShown = false;
+                BeginBlend(r, vessel);
                 LunaLog.Log($"[Coop] Now drawing {vessel.vesselName} from the co-op stream");
             }
             else if (!should && r.Driving)
@@ -253,10 +265,20 @@ namespace LmpClient.Systems.Coop
             if (Time.realtimeSinceStartup - r.LastReceiveRealtime > StaleAfter) return false;
             if (LockSystem.LockQuery.UpdateLockBelongsToPlayer(r.VesselId, Me)) return false;
             vessel = FlightGlobals.FindVessel(r.VesselId);
-            if (vessel == null || !vessel.loaded || vessel.packed) return false;
+            if (vessel == null || !vessel.loaded) return false;
+            if (vessel.packed && !CanDrivePacked(vessel)) return false;
             if (r.FlyByWireVessel != null && r.FlyByWireVessel != vessel) return false;
             return true;
         }
+
+        /// <summary>
+        /// A loaded vessel that is packed (on rails) while flying at normal speed, e.g. a stage that just separated on
+        /// the other player's game and has not started its physics here yet. It is placed from the stream through its
+        /// orbit, so it appears where it really is and unpacks with the right velocity. On rails warp both games
+        /// propagate the same orbit, and landed vessels stay put, so those are left alone.
+        /// </summary>
+        private static bool CanDrivePacked(Vessel vessel) =>
+            !vessel.LandedOrSplashed && (TimeWarp.CurrentRateIndex == 0 || TimeWarp.WarpMode == TimeWarp.Modes.LOW);
 
         /// <summary>Pose a replica should have at the current game time.</summary>
         public bool TryGetPresentPose(Replica r, out Snapshot pose, out SampleKind kind)
@@ -283,12 +305,20 @@ namespace LmpClient.Systems.Coop
                 if (!r.Driving) UpdateDrivingState(r);
                 if (!r.Driving || r.FlyByWireVessel == null) continue;
                 var vessel = r.FlyByWireVessel;
-                if (!vessel.loaded || vessel.packed) continue;
+                if (!vessel.loaded) continue;
                 if (!TryGetPresentPose(r, out var pose, out var kind)) continue;
                 r.LastKind = kind;
                 try
                 {
-                    CoopFrames.Apply(vessel, FlightGlobals.Bodies[r.BodyIndex], pose, physics);
+                    Smooth(r, ref pose);
+                    ApplyBlend(r, ref pose);
+                    var body = FlightGlobals.Bodies[r.BodyIndex];
+                    if (vessel.packed)
+                    {
+                        CoopFrames.ApplyPacked(vessel, body, pose);
+                        continue;
+                    }
+                    CoopFrames.Apply(vessel, body, pose, physics);
                     if (physics) r.LastPhysicsDriveRealtime = Time.realtimeSinceStartup;
                 }
                 catch (Exception e)
@@ -297,6 +327,48 @@ namespace LmpClient.Systems.Coop
                     StopDriving(r);
                 }
             }
+        }
+
+        /// <summary>Eases the shown pose toward the newest prediction (see <see cref="PoseSmoother"/>).</summary>
+        private static void Smooth(Replica r, ref Snapshot pose)
+        {
+            pose = r.HasShown ? PoseSmoother.Step(r.Shown, pose) : pose;
+            r.Shown = pose;
+            r.HasShown = true;
+        }
+
+        private const float BlendTime = 0.2f;
+
+        private static void ApplyBlend(Replica r, ref Snapshot pose)
+        {
+            if (r.BlendStartRealtime < 0) return;
+            var age = Time.realtimeSinceStartup - r.BlendStartRealtime;
+            if (age > 5 * BlendTime)
+            {
+                r.BlendStartRealtime = -1f;
+                return;
+            }
+            var k = Math.Exp(-age / BlendTime);
+            pose.Pos = pose.Pos + r.BlendPos * k;
+            pose.Rot = (Quatd.Slerp(Quatd.Identity, r.BlendRot, k) * pose.Rot).Normalized;
+        }
+
+        /// <summary>
+        /// When a vessel that was already moving on screen switches to replay (we just handed its controls to the
+        /// other player), remember how far the stream's pose is from where it is now and blend that out.
+        /// A vessel that only just appeared is simply placed.
+        /// </summary>
+        private void BeginBlend(Replica r, Vessel vessel)
+        {
+            r.BlendStartRealtime = -1f;
+            if (vessel.packed || vessel.mainBody.flightGlobalsIndex != r.BodyIndex) return;
+            if (!TryGetPresentPose(r, out var target, out _)) return;
+            var current = CoopFrames.Capture(vessel, target.Ut);
+            var offset = current.Pos - target.Pos;
+            if (offset.Length > 30) return;
+            r.BlendPos = offset;
+            r.BlendRot = (current.Rot * target.Rot.Conjugate).Normalized;
+            r.BlendStartRealtime = Time.realtimeSinceStartup;
         }
 
         private static void ApplyCockpit(Replica r)

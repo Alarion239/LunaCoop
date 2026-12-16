@@ -42,6 +42,48 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void SmootherDoesNotLagSteadyAcceleration()
+        {
+            var a = new Vec3d(5, -9.8, 30);
+            var v0 = new Vec3d(150, 10, 0);
+            var shown = Accel(0, a, v0);
+            for (var i = 1; i <= 100; i++)
+            {
+                shown = PoseSmoother.Step(shown, Accel(i * 0.02, a, v0));
+                Assert.AreEqual(0, Vec3d.Distance(shown.Pos, Accel(i * 0.02, a, v0).Pos), 1e-6);
+            }
+        }
+
+        [TestMethod]
+        public void SmootherGlidesOverAJumpInThePrediction()
+        {
+            var v = new Vec3d(200, 0, 0);
+            var shown = Linear(0, Vec3d.Zero, v);
+            var offset = new Vec3d(0, 5, 0);
+            var worstStep = 0.0;
+            var prev = shown.Pos;
+            for (var i = 1; i <= 50; i++)
+            {
+                var t = i * 0.02;
+                var target = Linear(t, Vec3d.Zero, v);
+                target.Pos = target.Pos + offset; // the prediction suddenly moved 5 m sideways
+                shown = PoseSmoother.Step(shown, target);
+                worstStep = Math.Max(worstStep, Vec3d.Distance(shown.Pos - prev, v * 0.02));
+                prev = shown.Pos;
+            }
+            Assert.IsTrue(worstStep < 1.0, $"worst frame step {worstStep} m");
+            Assert.AreEqual(0, Vec3d.Distance(shown.Pos, Linear(1.0, Vec3d.Zero, v).Pos + offset), 0.01);
+        }
+
+        [TestMethod]
+        public void SmootherJumpsOverHugeGaps()
+        {
+            var shown = Linear(0, Vec3d.Zero, new Vec3d(10, 0, 0));
+            var target = Linear(0.02, new Vec3d(500, 0, 0), new Vec3d(10, 0, 0));
+            Assert.AreEqual(0, Vec3d.Distance(PoseSmoother.Step(shown, target).Pos, target.Pos), 1e-9);
+        }
+
+        [TestMethod]
         public void PredictBeyondNewestUsesPathAcceleration()
         {
             // The stream pauses (controls changing hands): we must keep predicting with the path's acceleration and
