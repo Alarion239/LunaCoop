@@ -343,6 +343,7 @@ namespace LmpClient
                 StyleLibrary.DefaultSkin = GUI.skin;
 
             WindowsHandler.OnGui();
+            Systems.Coop.CoopSaveSystem.DrawOverlay();
         }
 
         public void OnExit()

@@ -361,7 +361,7 @@ namespace Server.System
                     if (ClientRetriever.GetAuthenticatedClients().Length > 0)
                         MessageQueuer.SendConnectionEndToAll($"Loading the shared save \"{save.Name}\"");
                     // Let world updates already on their way land before the universe is replaced.
-                    await Task.Delay(1000);
+                    await Task.Delay(300);
                     Restore(save, editor != null ? save.VesselId : Guid.Empty);
                 }
                 catch (Exception e)

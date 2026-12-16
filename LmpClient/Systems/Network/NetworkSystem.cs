@@ -71,6 +71,13 @@ namespace LmpClient.Systems.Network
             }
         }
 
+        /// <summary>
+        /// Run the connection steps every frame. After the first connection the routine drops to every 1.5 s, and a
+        /// reconnect in the same session (LunaCoop's shared-save reload) never put it back, so each of the ~10 sync
+        /// steps waited up to 1.5 s.
+        /// </summary>
+        public void SyncAtFullSpeed() => ChangeRoutineExecutionInterval(RoutineExecution.Update, nameof(NetworkUpdate), 0);
+
         private void NetworkUpdate()
         {
             switch (MainSystem.NetworkState)

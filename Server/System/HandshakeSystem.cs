@@ -20,6 +20,12 @@ namespace Server.System
             valid &= valid && CheckPlayerIsAlreadyConnected(client, data.PlayerName, out reason);
             valid &= valid && CheckUsernameIsReserved(client, data.PlayerName, out reason);
             valid &= valid && CheckPlayerIsBanned(client, data.UniqueIdentifier, out reason);
+            if (valid && CoopSaveSystem.Restoring)
+            {
+                // LunaCoop: the universe is being replaced; the game retries in a moment and gets the restored world.
+                valid = false;
+                reason = "Loading a shared save, try again in a moment";
+            }
 
             if (!valid)
             {

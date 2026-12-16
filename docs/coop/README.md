@@ -72,8 +72,9 @@ The **-** button folds it down to the essentials, and the **Co-op** button in LM
   - **F9**, **Revert** or **Load** in the saves list (**all N**) asks the other players first: they get a "Go back
     in time?" prompt (on top of everything, mid-screen) showing how much game time would be lost. If anyone declines (or nobody answers within a
     minute), nothing happens.
-  - When everyone agrees, the world and the clock go back. Both games reconnect by themselves and return to the
-    ship they were on: the pilot at the controls, the copilot aboard. This takes about 20 seconds.
+  - When everyone agrees, the world and the clock go back. Both games show a "Going back to ..." loading screen,
+    reconnect by themselves and return to the ship they were on: the pilot at the controls, the copilot aboard.
+    This takes about 15 seconds.
 - **Link** (bottom line) shows your ping and how much smoothing is applied; **more** shows how far behind each
   replayed ship is drawn and how it is projected to the present.
 
