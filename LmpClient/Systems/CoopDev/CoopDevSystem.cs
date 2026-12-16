@@ -1,4 +1,5 @@
-﻿using System;
+﻿using System.Linq;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -228,6 +229,20 @@ namespace LmpClient.Systems.CoopDev
                             return $"eva {eva.vessel.vesselName} id={eva.vessel.id}";
                         }
                         return "no crew";
+                    }
+                case "evaevent":
+                    {
+                        // evaevent [text]: list the active kerbal's current FSM events, or run the first one whose
+                        // name contains text (e.g. "let go" to drop from a ladder).
+                        var eva = FlightGlobals.ActiveVessel?.evaController;
+                        if (eva == null || eva.fsm?.CurrentState == null) return "not a kerbal";
+                        var events = eva.fsm.CurrentState.StateEvents;
+                        if (string.IsNullOrEmpty(arg))
+                            return $"{eva.fsm.currentStateName}: " + string.Join(" | ", events.Select(e => e.name).ToArray());
+                        var match = events.FirstOrDefault(e => e.name.IndexOf(arg, StringComparison.OrdinalIgnoreCase) >= 0);
+                        if (match == null) return $"no event like '{arg}' in {eva.fsm.currentStateName}";
+                        eva.fsm.RunEvent(match);
+                        return $"ran {match.name} -> {eva.fsm.currentStateName}";
                     }
                 case "push":
                     {
