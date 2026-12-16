@@ -128,7 +128,6 @@ namespace LmpClient.Windows.Coop
 
         protected override void DrawGui()
         {
-            GUI.skin = DefaultSkin;
             WindowRect = FixWindowPos(GUILayout.Window(6750 + MainSystem.WindowOffset, WindowRect, DrawContent, "LunaCoop", LayoutOptions));
         }
 
@@ -184,7 +183,8 @@ namespace LmpClient.Windows.Coop
 
         public override void SetStyles()
         {
-            WindowRect = new Rect(Screen.width - (WindowWidth + 20), 90, WindowWidth, WindowHeight);
+            // Top right, above LMP's own status window (which sits centred on the right edge).
+            WindowRect = new Rect(Screen.width * 0.9f - WindowWidth, 45, WindowWidth, WindowHeight);
             MoveRect = new Rect(0, 0, int.MaxValue, TitleHeight);
 
             LayoutOptions = new GUILayoutOption[2];

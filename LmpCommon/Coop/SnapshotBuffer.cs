@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace LmpCommon.Coop
@@ -75,11 +76,19 @@ namespace LmpCommon.Coop
             kind = SampleKind.None;
             if (_items.Count == 0) return false;
 
-            if (ut <= _items[0].Ut)
+            if (ut < _items[0].Ut)
+            {
+                // Before everything we have (e.g. right after a stream starts): extrapolate backwards from the oldest.
+                result = Extrapolate(_items[0], Math.Max(-MaxExtrapolation, ut - _items[0].Ut));
+                result.Ut = ut;
+                kind = SampleKind.Extrapolated;
+                return true;
+            }
+
+            if (ut == _items[0].Ut && _items.Count == 1)
             {
                 result = _items[0];
-                result.Ut = ut;
-                kind = _items.Count == 1 && ut > _items[0].Ut ? SampleKind.Extrapolated : SampleKind.Interpolated;
+                kind = SampleKind.Interpolated;
                 return true;
             }
 

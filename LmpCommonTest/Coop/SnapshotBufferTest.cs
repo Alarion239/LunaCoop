@@ -25,6 +25,18 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void SamplingBeforeOldestIsExtrapolationNotAFrozenFirstSample()
+        {
+            var b = new SnapshotBuffer();
+            var v = new Vec3d(200, 0, 0);
+            b.Add(Linear(1.0, Vec3d.Zero, v));
+            b.Add(Linear(1.04, Vec3d.Zero, v));
+            Assert.IsTrue(b.TrySample(0.95, out var s, out var kind));
+            Assert.AreEqual(SampleKind.Extrapolated, kind);
+            Assert.AreEqual(190.0, s.Pos.X, 1e-9);
+        }
+
+        [TestMethod]
         public void HermiteHitsEndpointsAndIsExactForConstantVelocity()
         {
             var b = new SnapshotBuffer();
