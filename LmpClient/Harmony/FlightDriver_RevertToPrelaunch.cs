@@ -15,10 +15,14 @@ namespace LmpClient.Harmony
         [HarmonyPrefix]
         private static bool PrefixRevertToPrelaunch(EditorFacility facility)
         {
-            // LunaCoop: the shared world can only go back to a launch as a whole. Revert to Launch, then recover.
+            // LunaCoop: the whole shared world goes back to the launch, without the ship, once everyone agrees.
             if (Systems.Coop.CoopSaveSystem.Active)
             {
-                LunaScreenMsg.PostScreenMessage("In co-op, use Revert to Launch, then recover the ship to get back to the editor.", 6f, ScreenMessageStyle.UPPER_CENTER);
+                var id = Systems.Coop.CoopSaveSystem.RevertTarget();
+                if (Systems.Coop.CoopSaveSystem.LaunchSaveFor(id) != null)
+                    Systems.Coop.CoopSaveSystem.Singleton.RevertToEditor(id, facility);
+                else
+                    LunaScreenMsg.PostScreenMessage("This ship has no shared launch save, so it can't be reverted.", 6f, ScreenMessageStyle.UPPER_CENTER);
                 return false;
             }
             RevertEvent.onReturningToEditor.Fire(facility);

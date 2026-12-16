@@ -178,7 +178,7 @@ namespace LmpClient.Windows.Coop
                     row.Dot = Green;
                     row.Where = $"flying {flown.vesselName}";
                     if (flown == active)
-                        row.Where += " (your ship)";
+                        row.Where += " (with you)";
                     else
                     {
                         if (active != null && flown.mainBody == active.mainBody)
@@ -255,6 +255,37 @@ namespace LmpClient.Windows.Coop
             var before = WindowRect.position;
             WindowRect = FixWindowPos(GUILayout.Window(6750 + MainSystem.WindowOffset, WindowRect, DrawContent, "LunaCoop", _windowStyle, LayoutOptions));
             if (Event.current.rawType == EventType.MouseDrag && WindowRect.position != before) _userMoved = true;
+
+            var prompt = CoopSaveSystem.Prompt;
+            if (prompt != null)
+            {
+                const float width = 380f;
+                if (_voteRect.width <= 0) _voteRect = new Rect((Screen.width - width) / 2f, Screen.height * 0.3f, width, 120f);
+                _voteRect = GUILayout.Window(6751 + MainSystem.WindowOffset, _voteRect, DrawVote, "Go back in time?", _windowStyle, GUILayout.Width(width));
+                GUI.BringWindowToFront(6751 + MainSystem.WindowOffset);
+            }
+            else
+            {
+                _voteRect = default;
+            }
+        }
+
+        private Rect _voteRect;
+
+        private void DrawVote(int windowId)
+        {
+            var prompt = CoopSaveSystem.Prompt;
+            GUI.DrawTexture(new Rect(2, 18, _voteRect.width - 4, _voteRect.height - 20), Solid(Background), ScaleMode.StretchToFill, false);
+            if (prompt == null) return;
+            GUILayout.Space(4);
+            GUILayout.Label(prompt.Title, Tinted(_value, Amber));
+            GUILayout.Label(prompt.Text, _small);
+            GUILayout.Space(6);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Agree", _bigButton)) CoopSaveSystem.Singleton.Vote(prompt.SaveId, true);
+            if (GUILayout.Button("Decline", _bigButton)) CoopSaveSystem.Singleton.Vote(prompt.SaveId, false);
+            GUILayout.EndHorizontal();
+            GUI.DragWindow();
         }
 
         protected override void DrawWindowContent(int windowId)
@@ -567,7 +598,7 @@ namespace LmpClient.Windows.Coop
             {
                 Vector2 mousePos = Input.mousePosition;
                 mousePos.y = Screen.height - mousePos.y;
-                var shouldLock = WindowRect.Contains(mousePos);
+                var shouldLock = WindowRect.Contains(mousePos) || (CoopSaveSystem.Prompt != null && _voteRect.Contains(mousePos));
                 if (shouldLock && !IsWindowLocked)
                 {
                     // Only block clicks, never flight controls, so the pilot can fly with the mouse over the window.

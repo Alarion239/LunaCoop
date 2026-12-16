@@ -23,8 +23,7 @@ namespace LmpClient.Harmony
             // LunaCoop: anyone aboard can ask to revert to the launch, if the server has its launch save.
             if (Systems.Coop.CoopSaveSystem.Active)
             {
-                var id = RevertSystem.Singleton.StartingVesselId;
-                if (id == System.Guid.Empty && FlightGlobals.ActiveVessel) id = FlightGlobals.ActiveVessel.id;
+                var id = Systems.Coop.CoopSaveSystem.RevertTarget();
                 if (Systems.Coop.CoopSaveSystem.LaunchSaveFor(id).HasValue) return;
             }
 

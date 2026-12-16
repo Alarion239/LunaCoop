@@ -62,7 +62,6 @@ namespace LmpClient.Systems.Coop
                 Array.Copy(d.Entries, Entries, d.Count);
             }
         }
-        private PopupDialog _voteDialog;
         private string _voteSaveId;
 
         private class PendingReload
@@ -72,7 +71,13 @@ namespace LmpClient.Systems.Coop
             public bool SeatPilot;
             public float ReconnectAt;
             public float SeatSince = -1f;
+            /// <summary>"VAB" or "SPH": this game opens the editor with the craft of <see cref="EditorVessel"/>.</summary>
+            public string Editor;
+            public Guid EditorVessel;
         }
+
+        /// <summary>Crafts this game rolled out, by vessel id, for reverting to the editor.</summary>
+        private static readonly Dictionary<Guid, ConfigNode> Crafts = new Dictionary<Guid, ConfigNode>();
 
         private static PendingReload _reload;
 
@@ -153,6 +158,20 @@ namespace LmpClient.Systems.Coop
             });
         }
 
+        /// <summary>Revert to the VAB/SPH: the world goes back to the launch without the ship, and its builder gets the editor.</summary>
+        public void RevertToEditor(Guid vesselId, EditorFacility facility)
+        {
+            if (!Active) return;
+            var seat = MySeat();
+            Send(CoopSaveMsgKind.Load, d =>
+            {
+                d.SaveKind = (int)CoopSaveKind.Launch;
+                d.VesselId = vesselId;
+                d.Name = facility == EditorFacility.SPH ? "SPH" : "VAB";
+                d.Text = SeatText(seat);
+            });
+        }
+
         public void Vote(string saveId, bool agree)
         {
             var seat = MySeat();
@@ -167,6 +186,15 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>The launch snapshot for a vessel, if the server has one.</summary>
+        /// <summary>The ship a revert from the pause menu applies to: the one this game launched, else the one it is on.</summary>
+        public static Guid RevertTarget()
+        {
+            var launched = Revert.RevertSystem.Singleton.StartingVesselId;
+            if (launched != Guid.Empty && LaunchSaveFor(launched).HasValue) return launched;
+            var active = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            return active != null ? active.id : launched;
+        }
+
         public static CoopSaveEntry? LaunchSaveFor(Guid vesselId)
         {
             foreach (var s in Saves)
@@ -233,6 +261,7 @@ namespace LmpClient.Systems.Coop
                     for (var i = 0; i < d.Count; i++) Saves.Add(d.Entries[i]);
                     break;
                 case CoopSaveMsgKind.Notice:
+                    if (!string.IsNullOrEmpty(d.SaveId) && d.SaveId == _voteSaveId) CloseVoteDialog();
                     Post(d.Text);
                     break;
                 case CoopSaveMsgKind.Saved:
@@ -265,26 +294,36 @@ namespace LmpClient.Systems.Coop
             }
         }
 
+        /// <summary>A vote this game is asked to answer; the co-op window shows it on top of everything.</summary>
+        public class VotePrompt
+        {
+            public string SaveId, Title, Text;
+        }
+
+        public static VotePrompt Prompt { get; private set; }
+
         private void ShowVote(SaveMsg d)
         {
-            CloseVoteDialog();
-            _voteSaveId = d.SaveId;
-            var what = Describe((CoopSaveKind)d.SaveKind, d.Name, d.VesselId);
+            var what = string.IsNullOrEmpty(d.Text) ? Describe((CoopSaveKind)d.SaveKind, d.Name, d.VesselId) : $"the {d.Text} with {d.Name}, before it rolled out";
             var lost = Planetarium.fetch != null ? KSPUtil.PrintTimeCompact(Math.Max(0, Planetarium.GetUniversalTime() - d.GameTime), false) : "?";
-            var text = $"{d.Player} wants to go back to {what}.\n\nThe last {lost} of game time are undone for everyone: ships, science, funds and the clock all go back. Both games reload and you return to the ship you were on.";
-            var saveId = d.SaveId;
-            _voteDialog = PopupDialog.SpawnPopupDialog(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new MultiOptionDialog("LunaCoopVote", text, "Go back in time?", HighLogic.UISkin,
-                    new DialogGUIButton("Agree", () => Vote(saveId, true)),
-                    new DialogGUIButton("Decline", () => Vote(saveId, false))),
-                false, HighLogic.UISkin);
+            _voteSaveId = d.SaveId;
+            Prompt = new VotePrompt
+            {
+                SaveId = d.SaveId,
+                Title = $"{d.Player} wants to go back to {what}",
+                Text = $"The last {lost} of game time are undone for everyone: ships, science, funds and the clock all go back. " +
+                       (string.IsNullOrEmpty(d.Text)
+                           ? "Both games reload and you return to the ship you were on."
+                           : $"{d.Name} is taken off the pad and back into the {d.Text}; both games reload at the Space Center.")
+            };
+            // KSP's pop-ups draw under the co-op and LMP windows, so the prompt is drawn by the co-op window instead.
+            Windows.Coop.CoopWindow.Singleton.Display = true;
         }
 
         private void CloseVoteDialog()
         {
             _voteSaveId = null;
-            if (_voteDialog != null) _voteDialog.Dismiss();
-            _voteDialog = null;
+            Prompt = null;
         }
 
         private static string Describe(CoopSaveKind kind, string name, Guid vesselId)
@@ -307,6 +346,12 @@ namespace LmpClient.Systems.Coop
                 SeatPilot = d.SeatPilot,
                 ReconnectAt = Time.realtimeSinceStartup + 6f
             };
+            if (!string.IsNullOrEmpty(d.Text))
+            {
+                _reload.Editor = d.Text;
+                _reload.EditorVessel = d.VesselId;
+                _reload.SeatVessel = Guid.Empty;
+            }
             LunaLog.Log($"[Coop] Loading shared save \"{d.Name}\" requested by {d.Player}; seat {d.VesselId} pilot={d.SeatPilot}");
             Post($"Going back to {Describe((CoopSaveKind)d.SaveKind, d.Name, d.VesselId)}...", 8f);
             NetworkConnection.Disconnect($"Loading the shared save \"{d.Name}\"");
@@ -327,6 +372,24 @@ namespace LmpClient.Systems.Coop
             }
 
             if (MainSystem.NetworkState < ClientState.Running || HighLogic.LoadedScene != GameScenes.SPACECENTER) return;
+
+            if (r.Editor != null)
+            {
+                _reload = null;
+                if (Crafts.TryGetValue(r.EditorVessel, out var craft))
+                {
+                    ShipConstruction.ShipConfig = craft;
+                    EditorDriver.StartupBehaviour = EditorDriver.StartupBehaviours.LOAD_FROM_CACHE;
+                }
+                else
+                {
+                    EditorDriver.StartupBehaviour = EditorDriver.StartupBehaviours.START_CLEAN;
+                    Post($"Back before \"{r.SaveName}\" rolled out; this game doesn't have its craft, so the {r.Editor} opens empty.");
+                }
+                LunaLog.Log($"[Coop] Back to the {r.Editor} with {r.SaveName}");
+                EditorDriver.StartEditor(r.Editor == "SPH" ? EditorFacility.SPH : EditorFacility.VAB);
+                return;
+            }
 
             if (r.SeatVessel == Guid.Empty)
             {
@@ -363,6 +426,7 @@ namespace LmpClient.Systems.Coop
         private void OnAssembledVessel(Vessel vessel, ShipConstruct construct)
         {
             if (!Active || vessel == null) return;
+            if (construct != null) Crafts[vessel.id] = construct.SaveShip();
             MainSystem.Singleton.StartCoroutine(SendLaunchSave(vessel.id, vessel.vesselName));
         }
 

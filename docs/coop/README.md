@@ -66,8 +66,11 @@ The **-** button folds it down to the essentials, and the **Co-op** button in LM
   - **F5** or **Quicksave** saves for everyone. **Alt+F5** makes a named save.
   - Every launch is saved automatically, so **Revert to Launch** (pause menu or the window's **Revert**) works
     for the pilot and the copilot alike.
+  - **Revert to VAB/SPH** (pause menu) also goes back to the launch, but with the ship taken off the pad and its
+    crew free again; whoever built it lands in the editor with the craft loaded, and everyone else at the
+    Space Center.
   - **F9**, **Revert** or **Load** in the saves list (**all N**) asks the other players first: they get a "Go back
-    in time?" prompt showing how much game time would be lost. If anyone declines (or nobody answers within a
+    in time?" prompt (on top of everything, mid-screen) showing how much game time would be lost. If anyone declines (or nobody answers within a
     minute), nothing happens.
   - When everyone agrees, the world and the clock go back. Both games reconnect by themselves and return to the
     ship they were on: the pilot at the controls, the copilot aboard. This takes about 20 seconds.
@@ -112,8 +115,6 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
 - Two players can't use the same launch site at once. If the other player's vessel is on the pad, your launch is
   refused with a message until it has left. Leftovers nobody controls get KSP's usual "launch site not clear,
   recover?" prompt, and so does debris nobody is flying.
-- Revert to VAB/SPH is off in co-op (it would leave the other player's world). Revert to Launch, then recover
-  the ship, to get back to the editor.
 - Saving checks KSP's "clear to save" rules only on the game that presses F5 (no saving in atmosphere or under
   thrust on that game); the other player's ship is saved wherever it is.
 - The server keeps the last 5 quicksaves and the last 10 launch saves; named saves are kept until you delete
