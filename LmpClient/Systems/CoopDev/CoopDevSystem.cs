@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using LmpClient.Systems.VesselRemoveSys;
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -205,8 +206,17 @@ namespace LmpClient.Systems.CoopDev
                         var craftNode = ConfigNode.Load(path);
                         var manifest = VesselCrewManifest.FromConfigNode(craftNode);
                         manifest = HighLogic.CurrentGame.CrewRoster.DefaultCrewForVessel(craftNode, manifest);
+                        // Like KSP's "launch site not clear" recovery: remove leftovers nobody controls first.
+                        foreach (var left in Coop.CoopLaunchSite.VesselsAt("LaunchPad"))
+                        {
+                            if (!string.IsNullOrEmpty(left.Owner)) continue;
+                            Log($"launch: removing leftover {left.Name}");
+                            VesselRemoveSystem.Singleton.MessageSender.SendVesselRemove(left.Id, true, "launch site clear");
+                            VesselRemoveSystem.Singleton.KillVessel(left.Id, true, "launch site clear");
+                        }
                         FlightDriver.StartWithNewLaunch(path, "Squad/Flags/default", "LaunchPad", manifest);
-                        return "launching " + arg;
+                        var refusal = LmpClient.Harmony.FlightDriver_StartWithNewLaunch.LastRefusal;
+                        return refusal != null ? "launch refused: " + refusal : "launching " + arg;
                     }
                 case "throttle":
                     FlightInputHandler.state.mainThrottle = Mathf.Clamp01(float.Parse(arg, CultureInfo.InvariantCulture));

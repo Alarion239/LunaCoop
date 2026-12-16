@@ -20,6 +20,10 @@ namespace LmpClient.Harmony
         {
             if (MainSystem.NetworkState < ClientState.Connected) return;
 
+            // LunaCoop: vessels at the launch site are visible and solid in co-op, so keep KSP's own check (it offers
+            // to recover vessels nobody controls). Other players' vessels are handled in FlightDriver_StartWithNewLaunch.
+            if (LmpClient.Systems.Warp.SharedWarpController.Active) return;
+
             __result = true;
         }
     }

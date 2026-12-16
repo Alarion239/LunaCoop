@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
@@ -576,6 +576,8 @@
     <Compile Include="Systems\Warp\SharedWarpController.cs" />
     <Compile Include="Systems\CoopDev\CoopDevSystem.cs" />
     <Compile Include="Systems\Coop\CoopFrames.cs" />
+    <Compile Include="Harmony\FlightDriver_StartWithNewLaunch.cs" />
+    <Compile Include="Systems\Coop\CoopLaunchSite.cs" />
     <Compile Include="Systems\Coop\CoopCockpit.cs" />
     <Compile Include="Systems\Coop\CoopReplicaSystem.cs" />
     <Compile Include="Systems\Coop\CoopControlSystem.cs" />
