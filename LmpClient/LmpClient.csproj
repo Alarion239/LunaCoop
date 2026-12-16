@@ -80,6 +80,10 @@
       <HintPath>..\External\KSPLibraries\UnityEngine.AnimationModule.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="UnityEngine.ScreenCaptureModule">
+      <HintPath>..\External\KSPLibraries\UnityEngine.ScreenCaptureModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>..\External\KSPLibraries\UnityEngine.CoreModule.dll</HintPath>
       <Private>False</Private>

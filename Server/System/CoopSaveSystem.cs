@@ -61,6 +61,8 @@ namespace Server.System
             public int Serial;
             /// <summary>Where each player is right now (sent with the request and the votes).</summary>
             public Dictionary<string, Seat> Now = new Dictionary<string, Seat>();
+            /// <summary>"VAB" or "SPH" when this is a revert to the editor: the ship is taken out of the world.</summary>
+            public string Editor;
         }
 
         private static int _voteSerial;
@@ -231,12 +233,13 @@ namespace Server.System
                 }
 
                 var others = ClientRetriever.GetAuthenticatedClients().Where(c => c.PlayerName != client.PlayerName).Select(c => c.PlayerName).ToList();
-                var vote = new Vote { Save = save, Requester = client.PlayerName, Waiting = new HashSet<string>(others), Serial = ++_voteSerial };
+                var editor = save.Kind == CoopSaveKind.Launch && (data.Name == "VAB" || data.Name == "SPH") ? data.Name : null;
+                var vote = new Vote { Save = save, Requester = client.PlayerName, Waiting = new HashSet<string>(others), Serial = ++_voteSerial, Editor = editor };
                 var requesterSeat = ParseSeat(client.PlayerName, data.Text);
                 if (requesterSeat != null) vote.Now[client.PlayerName] = requesterSeat;
                 if (others.Count == 0)
                 {
-                    Execute(save, client.PlayerName, vote.Now);
+                    Execute(save, client.PlayerName, vote.Now, editor);
                     return;
                 }
 
@@ -248,6 +251,7 @@ namespace Server.System
                 prompt.Player = client.PlayerName;
                 prompt.GameTime = save.Ut;
                 prompt.VesselId = save.VesselId;
+                prompt.Text = editor ?? string.Empty;
                 foreach (var other in ClientRetriever.GetAuthenticatedClients().Where(c => others.Contains(c.PlayerName)))
                     MessageQueuer.SendToClient<VesselSrvMsg>(other, prompt);
                 Notice(client, $"Waiting for {string.Join(", ", others)} to agree...");
@@ -261,7 +265,7 @@ namespace Server.System
                         if (_vote == null || _vote.Serial != vote.Serial) return;
                         _vote = null;
                     }
-                    NoticeAll($"Going back to \"{save.Name}\" was cancelled: no answer from {string.Join(", ", vote.Waiting)}.");
+                    NoticeAll($"Going back to \"{save.Name}\" was cancelled: no answer from {string.Join(", ", vote.Waiting)}.", save.Id);
                 });
             }
         }
@@ -275,14 +279,14 @@ namespace Server.System
                 if (!data.Agree)
                 {
                     _vote = null;
-                    NoticeAll($"{client.PlayerName} declined going back to \"{vote.Save.Name}\".");
+                    NoticeAll($"{client.PlayerName} declined going back to \"{vote.Save.Name}\".", vote.Save.Id);
                     return;
                 }
                 vote.Waiting.Remove(client.PlayerName);
                 vote.Now[client.PlayerName] = new Seat { Player = client.PlayerName, VesselId = data.VesselId, Pilot = data.SeatPilot };
                 if (vote.Waiting.Count > 0) return;
                 _vote = null;
-                Execute(vote.Save, vote.Requester, vote.Now);
+                Execute(vote.Save, vote.Requester, vote.Now, vote.Editor);
             }
         }
 
@@ -305,12 +309,31 @@ namespace Server.System
         /// Everyone agreed: tell each game where to go after reconnecting, let them disconnect, replace the universe and
         /// the clock, and let them back in.
         /// </summary>
-        private static void Execute(Save save, string requester, Dictionary<string, Seat> now)
+        private static void Execute(Save save, string requester, Dictionary<string, Seat> now, string editor)
         {
             _restoring = true;
-            LunaLog.Normal($"[Coop] Loading shared save \"{save.Name}\" ({save.Id}), requested by {requester}");
-            foreach (var client in ClientRetriever.GetAuthenticatedClients())
+            var clients = ClientRetriever.GetAuthenticatedClients();
+            // Revert to the editor: the ship goes back to whoever built it (they have the craft), or to the requester.
+            var builder = editor == null ? null : clients.Any(c => c.PlayerName == save.Player) ? save.Player : requester;
+            LunaLog.Normal($"[Coop] Loading shared save \"{save.Name}\" ({save.Id}), requested by {requester}" +
+                           (editor != null ? $"; {save.Name} goes back to the {editor} with {builder}" : string.Empty));
+            foreach (var client in clients)
             {
+                if (editor != null)
+                {
+                    var toKsc = NewMsg(CoopSaveMsgKind.Reload);
+                    toKsc.SaveId = save.Id;
+                    toKsc.SaveKind = (int)save.Kind;
+                    toKsc.Name = save.Name;
+                    toKsc.Player = requester;
+                    toKsc.GameTime = save.Ut;
+                    // The builder's game opens the editor with the craft; the vessel id says which craft.
+                    toKsc.VesselId = client.PlayerName == builder ? save.VesselId : Guid.Empty;
+                    toKsc.Text = client.PlayerName == builder ? editor : string.Empty;
+                    MessageQueuer.SendToClient<VesselSrvMsg>(client, toKsc);
+                    continue;
+                }
+
                 var seat = save.Seats.FirstOrDefault(s => s.Player == client.PlayerName && s.VesselId != Guid.Empty);
                 // Not aboard anything when the save was taken (e.g. boarded after the launch): if the ship this player
                 // is on now exists in the save, come back aboard it as copilot.
@@ -339,7 +362,7 @@ namespace Server.System
                         MessageQueuer.SendConnectionEndToAll($"Loading the shared save \"{save.Name}\"");
                     // Let world updates already on their way land before the universe is replaced.
                     await Task.Delay(1000);
-                    Restore(save);
+                    Restore(save, editor != null ? save.VesselId : Guid.Empty);
                 }
                 catch (Exception e)
                 {
@@ -352,13 +375,14 @@ namespace Server.System
             });
         }
 
-        private static void Restore(Save save)
+        private static void Restore(Save save, Guid removeVessel)
         {
             lock (BackupSystem.FilesLock)
             {
                 VesselStoreSystem.CurrentVessels.Clear();
                 VesselContext.RemovedVessels.Clear();
                 ReplaceDir(Path.Combine(save.Dir, "Vessels"), VesselStoreSystem.VesselsPath);
+                var crew = removeVessel != Guid.Empty ? TakeOutVessel(removeVessel) : new List<string>();
                 VesselStoreSystem.LoadExistingVessels();
 
                 ScenarioStoreSystem.CurrentScenarios.Clear();
@@ -366,9 +390,47 @@ namespace Server.System
                 ScenarioStoreSystem.LoadExistingScenarios(false);
 
                 ReplaceDir(Path.Combine(save.Dir, "Kerbals"), KerbalSystem.KerbalsPath);
+                foreach (var name in crew) MakeAvailable(name);
             }
             SharedWarpSystem.ResetTo(save.Ut);
             LunaLog.Normal($"[Coop] Universe restored to \"{save.Name}\" ({VesselStoreSystem.CurrentVessels.Count} vessels, game time {save.Ut:F1})");
+        }
+
+        /// <summary>Revert to the editor: the ship never rolled out. Returns its crew.</summary>
+        private static List<string> TakeOutVessel(Guid vesselId)
+        {
+            var file = Path.Combine(VesselStoreSystem.VesselsPath, $"{vesselId}.txt");
+            if (!File.Exists(file)) return new List<string>();
+            var crew = CrewOf(File.ReadAllLines(file));
+            File.Delete(file);
+            return crew;
+        }
+
+        internal static List<string> CrewOf(IEnumerable<string> vesselLines) =>
+            vesselLines.Select(l => l.Trim()).Where(l => l.StartsWith("crew = ")).Select(l => l.Substring("crew = ".Length).Trim())
+                .Where(n => n.Length > 0).Distinct().ToList();
+
+        private static void MakeAvailable(string kerbal)
+        {
+            var file = Path.Combine(KerbalSystem.KerbalsPath, $"{kerbal}.txt");
+            if (!File.Exists(file)) return;
+            File.WriteAllLines(file, Unassign(File.ReadAllLines(file)));
+        }
+
+        /// <summary>The kerbal file with its top-level roster state set back to Available.</summary>
+        internal static string[] Unassign(string[] kerbalLines)
+        {
+            var lines = (string[])kerbalLines.Clone();
+            for (var i = 0; i < lines.Length; i++)
+            {
+                // Only the kerbal's own state line (not indented into a sub-node).
+                if (lines[i].StartsWith("state = ") && lines[i].Trim() == "state = Assigned")
+                {
+                    lines[i] = "state = Available";
+                    break;
+                }
+            }
+            return lines;
         }
 
         private static Seat ParseSeat(string player, string text)
@@ -403,10 +465,12 @@ namespace Server.System
             MessageQueuer.SendToClient<VesselSrvMsg>(client, msg);
         }
 
-        private static void NoticeAll(string text)
+        /// <summary>A notice for everyone; <paramref name="closesVote"/> names a vote that is over, so its prompt closes.</summary>
+        private static void NoticeAll(string text, string closesVote = null)
         {
             var msg = NewMsg(CoopSaveMsgKind.Notice);
             msg.Text = text;
+            msg.SaveId = closesVote ?? string.Empty;
             MessageQueuer.SendToAllClients<VesselSrvMsg>(msg);
         }
 

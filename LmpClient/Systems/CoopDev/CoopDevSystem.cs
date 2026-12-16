@@ -207,16 +207,25 @@ namespace LmpClient.Systems.CoopDev
                         var path = Path.Combine(MainSystem.KspPath, arg);
                         if (!File.Exists(path)) return "no craft at " + path;
                         var craftNode = ConfigNode.Load(path);
-                        var manifest = VesselCrewManifest.FromConfigNode(craftNode);
-                        manifest = HighLogic.CurrentGame.CrewRoster.DefaultCrewForVessel(craftNode, manifest);
                         // Like KSP's "launch site not clear" recovery: remove leftovers nobody controls first.
                         foreach (var left in Coop.CoopLaunchSite.VesselsAt("LaunchPad"))
                         {
                             if (!string.IsNullOrEmpty(left.Owner)) continue;
-                            Log($"launch: removing leftover {left.Name}");
+                            Log($"launch: recovering leftover {left.Name}");
+                            // Recover like KSP's prompt does: the crew goes home (Available), not Missing.
+                            var leftover = FlightGlobals.FindVessel(left.Id);
+                            var crew = leftover != null ? (leftover.loaded ? leftover.GetVesselCrew() : leftover.protoVessel.GetVesselCrew()) : new List<ProtoCrewMember>();
+                            foreach (var k in crew)
+                            {
+                                k.rosterStatus = ProtoCrewMember.RosterStatus.Available;
+                                KerbalSys.KerbalSystem.Singleton.MessageSender.SendKerbal(k);
+                            }
                             VesselRemoveSystem.Singleton.MessageSender.SendVesselRemove(left.Id, true, "launch site clear");
                             VesselRemoveSystem.Singleton.KillVessel(left.Id, true, "launch site clear");
                         }
+                        // Pick the crew after recovering leftovers, so their kerbals are free again.
+                        var manifest = VesselCrewManifest.FromConfigNode(craftNode);
+                        manifest = HighLogic.CurrentGame.CrewRoster.DefaultCrewForVessel(craftNode, manifest);
                         FlightDriver.StartWithNewLaunch(path, "Squad/Flags/default", "LaunchPad", manifest);
                         var refusal = LmpClient.Harmony.FlightDriver_StartWithNewLaunch.LastRefusal;
                         return refusal != null ? "launch refused: " + refusal : "launching " + arg;
@@ -308,6 +317,15 @@ namespace LmpClient.Systems.CoopDev
                 case "revert":
                     FlightDriver.RevertToLaunch();
                     return "revert to launch requested";
+                case "shot":
+                    {
+                        var file = Path.Combine(MainSystem.KspPath, "GameData", "LunaMultiplayer", "Data", string.IsNullOrEmpty(arg) ? "coop-shot.png" : arg);
+                        ScreenCapture.CaptureScreenshot(file);
+                        return "screenshot " + file;
+                    }
+                case "reverteditor":
+                    FlightDriver.RevertToPrelaunch(arg == "SPH" ? EditorFacility.SPH : EditorFacility.VAB);
+                    return "revert to editor requested";
                 case "vote":
                     {
                         var id = Coop.CoopSaveSystem.PendingVoteSaveId;
@@ -374,7 +392,7 @@ namespace LmpClient.Systems.CoopDev
                     sb.AppendLine($"sharedTarget={WarpSystem.Singleton.CurrentSubspaceTime.ToString("F3", inv)} subspace={WarpSystem.Singleton.CurrentSubspace}");
                     sb.AppendLine($"limits=rails:{WarpSystem.Singleton.Shared.LocalMaxRails} physics:{WarpSystem.Singleton.Shared.LocalMaxPhysics} reason:{WarpSystem.Singleton.Shared.LocalLimitReason}");
                     sb.AppendLine($"spectating={VesselCommon.IsSpectating}");
-                    sb.AppendLine($"saves={Coop.CoopSaveSystem.Saves.Count} vote={Coop.CoopSaveSystem.PendingVoteSaveId ?? "-"} reload={Coop.CoopSaveSystem.ReloadStatus ?? "-"} " +
+                    sb.AppendLine($"editor={(HighLogic.LoadedScene == GameScenes.EDITOR ? EditorLogic.fetch?.ship?.shipName ?? "-" : "-")} saves={Coop.CoopSaveSystem.Saves.Count} vote={Coop.CoopSaveSystem.PendingVoteSaveId ?? "-"} reload={Coop.CoopSaveSystem.ReloadStatus ?? "-"} " +
                                   string.Join(" ", Coop.CoopSaveSystem.Saves.Take(6).Select(e => $"[{(LmpCommon.Message.Data.Vessel.CoopSaveKind)e.Kind}:{e.Name}:{e.Player}:{e.VesselId.ToString().Substring(0, 8)}]")));
                     sb.AppendLine($"window=shown:{Windows.Coop.CoopWindow.Singleton.Display} role:{Windows.Coop.CoopWindow.CurrentRole} banner:{Windows.Coop.CoopWindow.BannerText}");
                 }
