@@ -12,8 +12,12 @@ namespace LmpCommon.Coop
     {
         public double MinDelay = 0.05;
         public double MaxDelay = 1.0;
-        /// <summary>Maximum change of the delay per second of playback (seconds per second).</summary>
+        /// <summary>Maximum increase of the delay per second of playback (seconds per second).</summary>
         public double SlewPerSecond = 0.1;
+        /// <summary>Maximum decrease of the delay per second of playback; slower, since a too-long delay is harmless.</summary>
+        public double SlewDownPerSecond = 0.02;
+        /// <summary>The delay only moves when it is further than this from the target, so jitter never wobbles it.</summary>
+        public double Deadband = 0.015;
         /// <summary>EWMA weight of a new sample.</summary>
         public double Alpha = 0.05;
 
@@ -43,14 +47,19 @@ namespace LmpCommon.Coop
             _dev += Alpha * (Math.Abs(diff) - _dev);
         }
 
-        /// <summary>Moves <see cref="Delay"/> toward <see cref="Target"/>, by at most SlewPerSecond * dt.</summary>
+        /// <summary>
+        /// Moves <see cref="Delay"/> toward <see cref="Target"/> when it is outside the deadband: up by at most
+        /// SlewPerSecond * dt, down by at most SlewDownPerSecond * dt. Holding it constant otherwise keeps playback smooth.
+        /// </summary>
         public void Update(double dt)
         {
             if (!_initialized) return;
+            dt = Math.Max(0, dt);
             var target = Target;
-            var step = SlewPerSecond * Math.Max(0, dt);
-            if (Math.Abs(target - Delay) <= step) Delay = target;
-            else Delay += Math.Sign(target - Delay) * step;
+            if (target > Delay + Deadband)
+                Delay = Math.Min(target, Delay + SlewPerSecond * dt);
+            else if (target < Delay - Deadband)
+                Delay = Math.Max(target, Delay - SlewDownPerSecond * dt);
         }
 
         public void Reset()

@@ -158,6 +158,22 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void DelayHoldsInsideDeadbandAndDecreasesSlowly()
+        {
+            var est = new DelayEstimator { SendInterval = 0.04 };
+            est.AddSample(0.06);
+            var d0 = est.Delay;
+            // Noise that moves the target by a few ms must not move the delay.
+            for (var i = 0; i < 50; i++) { est.AddSample(0.06 + (i % 2 == 0 ? 0.004 : -0.004)); est.Update(0.02); }
+            Assert.AreEqual(d0, est.Delay, 1e-12);
+            // A clearly smaller target lowers the delay, but slowly.
+            for (var i = 0; i < 500; i++) est.AddSample(0.0);
+            var before = est.Delay;
+            est.Update(1.0);
+            Assert.AreEqual(before - est.SlewDownPerSecond, est.Delay, 1e-9);
+        }
+
+        [TestMethod]
         public void DelayIsClamped()
         {
             var est = new DelayEstimator();

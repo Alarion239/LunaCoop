@@ -385,9 +385,23 @@ namespace LmpClient.Systems.Coop
             }
         }
 
-        private static void SendMotion(Vessel v, double ut)
+        private void SendMotion(Vessel v, double ut)
         {
             var s = CoopFrames.Capture(v, ut);
+
+            // Keep our own recent motion as replica history: if the controls pass to another player, this game
+            // switches to replaying their stream immediately and continuously, with no gap for LMP's older
+            // position sync to fill.
+            var own = GetOrCreate(v.id);
+            if (own.BodyIndex != v.mainBody.flightGlobalsIndex)
+            {
+                own.Buffer.Clear();
+                own.BodyIndex = v.mainBody.flightGlobalsIndex;
+            }
+            own.Buffer.Add(s);
+            own.Buffer.Trim(ut - 2.0);
+            own.LastReceiveRealtime = Time.realtimeSinceStartup;
+
             var data = MessageFactory.CreateNewMessageData<VesselCoopMotionMsgData>();
             data.VesselId = v.id;
             data.GameTime = ut;
