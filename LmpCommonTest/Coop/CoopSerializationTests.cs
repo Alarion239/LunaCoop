@@ -2,6 +2,7 @@ using Lidgren.Network;
 using LmpCommon.Message;
 using LmpCommon.Message.Base;
 using LmpCommon.Message.Client;
+using LmpCommon.Message.Data.Vessel;
 using LmpCommon.Message.Data.Warp;
 using LmpCommon.Message.Interface;
 using LmpCommon.Message.Server;
@@ -81,6 +82,82 @@ namespace LmpCommonTest.Coop
             Assert.AreEqual("A", back.RequestedBy);
             Assert.AreEqual("B", back.LimitingPlayer);
             Assert.AreEqual("under thrust", back.LimitReason);
+        }
+            [TestMethod]
+        public void CoopMotionRoundTrip()
+        {
+            var d = ServerFactory.CreateNewMessageData<VesselCoopMotionMsgData>();
+            d.VesselId = Guid.NewGuid();
+            d.GameTime = 123.456;
+            d.BodyIndex = 1;
+            d.Pos = new[] { 600000.5, -2.25, 3e5 };
+            d.Vel = new[] { 2200.0, 1.5, -0.25 };
+            d.Rot = new[] { 0f, 0.7071f, 0f, 0.7071f };
+            d.AngVel = new[] { 0.1f, 0.2f, 0.3f };
+            var back = (VesselCoopMotionMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+            Assert.AreEqual(d.VesselId, back.VesselId);
+            Assert.AreEqual(123.456, back.GameTime, 1e-12);
+            Assert.AreEqual(1, back.BodyIndex);
+            CollectionAssert.AreEqual(new[] { 600000.5, -2.25, 3e5 }, back.Pos);
+            CollectionAssert.AreEqual(new[] { 2200.0, 1.5, -0.25 }, back.Vel);
+            CollectionAssert.AreEqual(new[] { 0f, 0.7071f, 0f, 0.7071f }, back.Rot);
+            CollectionAssert.AreEqual(new[] { 0.1f, 0.2f, 0.3f }, back.AngVel);
+        }
+
+        [TestMethod]
+        public void CoopCockpitRoundTrip()
+        {
+            var d = ClientFactory.CreateNewMessageData<VesselCoopCockpitMsgData>();
+            d.VesselId = Guid.NewGuid();
+            d.MainThrottle = 0.75f;
+            d.Pitch = -0.5f;
+            d.Sas = true;
+            d.Rcs = true;
+            d.SasMode = 3;
+            d.CurrentStage = 2;
+            d.EnsureEngineCapacity(20);
+            d.EngineCount = 20;
+            for (var i = 0; i < 20; i++) { d.EngineIds[i] = (uint)(1000 + i); d.EngineIgnited[i] = i % 2 == 0; d.EngineThrottle[i] = i / 20f; }
+            var back = (VesselCoopCockpitMsgData)RoundTrip(ClientFactory.CreateNew<VesselSrvMsg>(d), ServerFactory).Data;
+            Assert.AreEqual(0.75f, back.MainThrottle);
+            Assert.AreEqual(-0.5f, back.Pitch);
+            Assert.IsTrue(back.Sas && back.Rcs && !back.Gear);
+            Assert.AreEqual(3, back.SasMode);
+            Assert.AreEqual(2, back.CurrentStage);
+            Assert.AreEqual(20, back.EngineCount);
+            Assert.AreEqual(1019u, back.EngineIds[19]);
+            Assert.IsTrue(back.EngineIgnited[18]);
+            Assert.IsFalse(back.EngineIgnited[19]);
+            Assert.AreEqual(19 / 20f, back.EngineThrottle[19]);
+        }
+
+        [TestMethod]
+        public void CoopControlRoundTrip()
+        {
+            var d = ServerFactory.CreateNewMessageData<VesselCoopControlMsgData>();
+            d.VesselId = Guid.NewGuid();
+            d.Kind = (int)CoopControlKind.Release;
+            d.FromPlayer = "A";
+            d.ToPlayer = "B";
+            d.HasSnapshot = true;
+            d.BodyIndex = 4;
+            d.Pos = new[] { 1.0, 2.0, 3.0 };
+            d.MainThrottle = 1f;
+            var back = (VesselCoopControlMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+            Assert.AreEqual((int)CoopControlKind.Release, back.Kind);
+            Assert.AreEqual("A", back.FromPlayer);
+            Assert.AreEqual("B", back.ToPlayer);
+            Assert.IsTrue(back.HasSnapshot);
+            Assert.AreEqual(4, back.BodyIndex);
+            CollectionAssert.AreEqual(new[] { 1.0, 2.0, 3.0 }, back.Pos);
+            Assert.AreEqual(1f, back.MainThrottle);
+
+            var r = ServerFactory.CreateNewMessageData<VesselCoopControlMsgData>();
+            r.Kind = (int)CoopControlKind.Request;
+            r.FromPlayer = "B";
+            var back2 = (VesselCoopControlMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(r), ClientFactory).Data;
+            Assert.IsFalse(back2.HasSnapshot);
+            Assert.AreEqual("B", back2.FromPlayer);
         }
     }
 }

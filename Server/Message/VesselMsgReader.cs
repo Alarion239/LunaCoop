@@ -78,6 +78,12 @@ namespace Server.Message
                 case VesselMessageType.Undock:
                     MessageQueuer.RelayMessage<VesselSrvMsg>(client, messageData);
                     break;
+                case VesselMessageType.CoopMotion:
+                case VesselMessageType.CoopCockpit:
+                case VesselMessageType.CoopControl:
+                    //LunaCoop: live streams and control handover are only relayed, never stored
+                    MessageQueuer.RelayMessage<VesselSrvMsg>(client, messageData);
+                    break;
                 default:
                     throw new NotImplementedException("Vessel message type not implemented");
             }

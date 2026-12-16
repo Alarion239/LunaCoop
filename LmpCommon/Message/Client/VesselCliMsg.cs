@@ -1,4 +1,4 @@
-﻿using Lidgren.Network;
+using Lidgren.Network;
 using LmpCommon.Enums;
 using LmpCommon.Message.Client.Base;
 using LmpCommon.Message.Data.Vessel;
@@ -34,12 +34,24 @@ namespace LmpCommon.Message.Client
             [(ushort)VesselMessageType.Decouple] = typeof(VesselDecoupleMsgData),
             [(ushort)VesselMessageType.Couple] = typeof(VesselCoupleMsgData),
             [(ushort)VesselMessageType.Undock] = typeof(VesselUndockMsgData),
+            [(ushort)VesselMessageType.CoopMotion] = typeof(VesselCoopMotionMsgData),
+            [(ushort)VesselMessageType.CoopCockpit] = typeof(VesselCoopCockpitMsgData),
+            [(ushort)VesselMessageType.CoopControl] = typeof(VesselCoopControlMsgData),
         };
 
         public override ClientMessageType MessageType => ClientMessageType.Vessel;
         protected override int DefaultChannel => IsUnreliableMessage() ? 0 : 8;
-        public override NetDeliveryMethod NetDeliveryMethod => IsUnreliableMessage() ?
-            NetDeliveryMethod.UnreliableSequenced : NetDeliveryMethod.ReliableOrdered;
+        public override NetDeliveryMethod NetDeliveryMethod => IsCoopStream() ? NetDeliveryMethod.Unreliable :
+            IsUnreliableMessage() ? NetDeliveryMethod.UnreliableSequenced : NetDeliveryMethod.ReliableOrdered;
+
+        /// <summary>
+        /// LunaCoop motion/cockpit streams are plain unreliable: the receiver orders them by game time per vessel,
+        /// so a packet of one vessel never makes another vessel's packet get dropped (as sequenced delivery would).
+        /// </summary>
+        private bool IsCoopStream()
+        {
+            return Data.SubType == (ushort)VesselMessageType.CoopMotion || Data.SubType == (ushort)VesselMessageType.CoopCockpit;
+        }
 
         private bool IsUnreliableMessage()
         {

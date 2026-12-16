@@ -1,4 +1,4 @@
-﻿namespace LmpCommon.Message.Types
+namespace LmpCommon.Message.Types
 {
     public enum VesselMessageType
     {
@@ -17,5 +17,8 @@
         Decouple = 12,
         Couple = 13,
         Undock = 14,
+        CoopMotion = 15,
+        CoopCockpit = 16,
+        CoopControl = 17,
     }
 }
