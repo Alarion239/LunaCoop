@@ -84,6 +84,19 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void PredictCapsAcceleration()
+        {
+            // A bounce (ragdolling kerbal, a collision) looks like hundreds of m/s^2 for a moment; projecting that
+            // forward would fling the replica. The acceleration used for prediction is capped.
+            var a = new Vec3d(0, 400, 0);
+            var b = new SnapshotBuffer();
+            for (var i = 0; i <= 25; i++) b.Add(Accel(i * 0.04, a, Vec3d.Zero));
+            Assert.IsTrue(b.TryPredict(0.8, 1.0, 0.1, out var p, out _));
+            var vAtSample = Accel(0.8, a, Vec3d.Zero).Vel;
+            Assert.IsTrue((p.Vel - vAtSample).Length <= SnapshotBuffer.MaxPredictedAcceleration * 0.2 + 1e-6, $"dv {(p.Vel - vAtSample).Length}");
+        }
+
+        [TestMethod]
         public void PredictBeyondNewestUsesPathAcceleration()
         {
             // The stream pauses (controls changing hands): we must keep predicting with the path's acceleration and

@@ -156,6 +156,11 @@ namespace LmpCommon.Coop
 
         /// <summary>Default lookback used to estimate velocity and acceleration for prediction.</summary>
         public const double DefaultPredictionWindow = 0.1;
+        /// <summary>
+        /// Largest acceleration (m/s^2, about 8 g) used to project a pose forward. Real flight stays below it; bounces
+        /// and collisions briefly exceed it by far, and projecting those would fling the replica.
+        /// </summary>
+        public const double MaxPredictedAcceleration = 80;
         /// <summary>Game seconds a pose may be projected ahead.</summary>
         public const double MaxProjection = 0.6;
 
@@ -196,6 +201,8 @@ namespace LmpCommon.Coop
             var v1 = (s0.Pos - s1.Pos) * inv;
             var v2 = (s1.Pos - s2.Pos) * inv;
             var a = (v1 - v2) * inv;
+            var aLen = a.Length;
+            if (aLen > MaxPredictedAcceleration) a = a * (MaxPredictedAcceleration / aLen);
             var vAtAnchor = v1 + a * (w / 2);
             var d = Math.Max(0, Math.Min(MaxProjection, now - anchor));
 
