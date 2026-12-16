@@ -1,4 +1,4 @@
-﻿using HarmonyLib;
+using HarmonyLib;
 using LmpClient.Systems.Warp;
 using LmpCommon.Enums;
 
@@ -17,6 +17,9 @@ namespace LmpClient.Harmony
         private static bool PrefixSetMode()
         {
             if (MainSystem.NetworkState < ClientState.Connected) return true;
+
+            //LunaCoop: switching between physics and rails warp is allowed; the rate itself goes through the server
+            if (SharedWarpController.Active) return true;
 
             return WarpSystem.Singleton.WarpValidation();
         }

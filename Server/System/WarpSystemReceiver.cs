@@ -1,4 +1,4 @@
-﻿using LmpCommon.Message.Data.Warp;
+using LmpCommon.Message.Data.Warp;
 using LmpCommon.Message.Server;
 using Server.Client;
 using Server.Context;
@@ -13,6 +13,9 @@ namespace Server.System
 
         public void HandleNewSubspace(ClientStructure client, WarpNewSubspaceMsgData message)
         {
+            //LunaCoop: in shared mode there is only one subspace; clients never create new ones
+            if (SharedWarpSystem.Enabled) return;
+
             lock (CreateSubspaceLock)
             {
                 if (message.PlayerCreator != client.PlayerName) return;
@@ -89,6 +92,7 @@ namespace Server.System
             lock (CreateSubspaceLock)
             {
                 WarpSystemSender.SendAllSubspaces(client);
+                SharedWarpSystem.SendStateTo(client);
             }
         }
     }

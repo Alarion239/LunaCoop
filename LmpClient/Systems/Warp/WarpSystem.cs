@@ -1,4 +1,4 @@
-﻿using FinePrint.Utilities;
+using FinePrint.Utilities;
 using LmpClient.Base;
 using LmpClient.Events;
 using LmpClient.Localization;
@@ -26,6 +26,9 @@ namespace LmpClient.Systems.Warp
         //public bool AloneInCurrentSubspace => !ClientSubspaceList.Any() || ClientSubspaceList.Count(p => p.Value == CurrentSubspace && p.Key != SettingsSystem.CurrentSettings.PlayerName) > 0;
 
         public WarpEntryDisplay WarpEntryDisplay { get; } = new WarpEntryDisplay();
+
+        /// <summary>LunaCoop shared clock (server WarpMode = Shared)</summary>
+        public SharedWarpController Shared { get; } = new SharedWarpController();
 
         private int _currentSubspace = int.MinValue;
         public int CurrentSubspace
@@ -87,6 +90,7 @@ namespace LmpClient.Systems.Warp
             SkipSubspaceProcess = false;
             WaitingSubspaceIdFromServer = false;
             SyncedToLastSubspace = false;
+            Shared.Reset();
         }
 
         protected override void OnEnabled()
@@ -94,7 +98,11 @@ namespace LmpClient.Systems.Warp
             base.OnEnabled();
             GameEvents.onTimeWarpRateChanged.Add(WarpEvents.OnTimeWarpChanged);
             GameEvents.onLevelWasLoadedGUIReady.Add(WarpEvents.OnSceneChanged);
-            if (SettingsSystem.ServerSettings.WarpMode != WarpMode.None)
+            if (SharedWarpController.Active)
+            {
+                SetupRoutine(new RoutineDefinition(0, RoutineExecution.Update, Shared.Update));
+            }
+            else if (SettingsSystem.ServerSettings.WarpMode != WarpMode.None)
             {
                 SetupRoutine(new RoutineDefinition(100, RoutineExecution.Update, CheckWarpStopped));
                 SetupRoutine(new RoutineDefinition(1000, RoutineExecution.Update, WarpIfSpectatingToController));
@@ -187,6 +195,9 @@ namespace LmpClient.Systems.Warp
         /// </summary>
         public bool WarpValidation()
         {
+            //LunaCoop: in shared mode the TimeWarp patches route every change through the server
+            if (SharedWarpController.Active) return true;
+
             if (SettingsSystem.ServerSettings.WarpMode == WarpMode.None)
             {
                 DisplayMessage(LocalizationContainer.ScreenText.WarpDisabled, 5f);
@@ -240,7 +251,7 @@ namespace LmpClient.Systems.Warp
         /// Gets the current time on the subspace that we are located
         /// </summary>
         /// <returns></returns>
-        public double CurrentSubspaceTime => GetSubspaceTime(CurrentSubspace);
+        public double CurrentSubspaceTime => SharedWarpController.Active && Shared.ClockLoaded ? Shared.TargetGameTime : GetSubspaceTime(CurrentSubspace);
 
         /// <summary>
         /// Gets the current time difference against the server time on the subspace that we are located

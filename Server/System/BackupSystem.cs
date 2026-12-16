@@ -1,4 +1,4 @@
-﻿using Server.Context;
+using Server.Context;
 using Server.Events;
 using Server.Log;
 using Server.Settings.Structures;
@@ -40,6 +40,7 @@ namespace Server.System
             {
                 LunaLog.Debug("Performing backups...");
                 VesselStoreSystem.BackupVessels();
+                SharedWarpSystem.PersistOffset();
                 WarpSystem.BackupSubspaces();
                 TimeSystem.BackupStartTime();
                 ScenarioStoreSystem.BackupScenarios();

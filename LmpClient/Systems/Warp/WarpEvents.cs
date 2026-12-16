@@ -1,4 +1,4 @@
-﻿using LmpClient.Base;
+using LmpClient.Base;
 using LmpClient.VesselUtilities;
 using UnityEngine;
 using LmpClient.Systems.SettingsSys;
@@ -13,6 +13,9 @@ namespace LmpClient.Systems.Warp
         /// </summary>
         public void OnTimeWarpChanged()
         {
+            //LunaCoop: shared warp never leaves the shared subspace
+            if (SharedWarpController.Active) return;
+
             if (TimeWarp.CurrentRateIndex > 0)
             {
                 if (!System.WarpValidation() || VesselCommon.IsSpectating)

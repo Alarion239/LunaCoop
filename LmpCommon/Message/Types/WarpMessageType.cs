@@ -1,4 +1,4 @@
-﻿namespace LmpCommon.Message.Types
+namespace LmpCommon.Message.Types
 {
     public enum WarpMessageType
     {
@@ -6,6 +6,9 @@
         SubspacesReply = 2,
         NewSubspace = 3,
         ChangeSubspace = 4,
-        WarpingTime = 5
+        WarpingTime = 5,
+        SharedRequest = 6,
+        SharedLimits = 7,
+        SharedState = 8
     }
 }

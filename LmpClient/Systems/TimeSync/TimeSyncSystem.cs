@@ -1,4 +1,4 @@
-﻿using LmpClient.Base;
+using LmpClient.Base;
 using LmpClient.Events;
 using LmpClient.Extensions;
 using LmpClient.Systems.Lock;
@@ -148,7 +148,19 @@ namespace LmpClient.Systems.TimeSync
         {
             Profiler.BeginSample(nameof(CheckGameTime));
 
-            if (Enabled && !CurrentlyWarping && CanSyncTime && !WarpSystem.Singleton.WaitingSubspaceIdFromServer)
+            if (Enabled && SharedWarpController.Active && CanSyncTime && TimeWarp.fetch != null && Math.Abs(TimeWarp.CurrentRate - 1f) > 0.01f)
+            {
+                //LunaCoop: while the shared warp runs, KSP advances time itself. Only correct real drift,
+                //never touch Time.timeScale (physics warp uses it).
+                if (WarpSystem.Singleton.Shared.ClockLoaded)
+                {
+                    var errorSec = CurrentErrorSec;
+                    var tolerance = Math.Max(1d, 0.1d * TimeWarp.CurrentRate);
+                    if (Math.Abs(errorSec) > tolerance)
+                        SetGameTime(WarpSystem.Singleton.CurrentSubspaceTime);
+                }
+            }
+            else if (Enabled && !CurrentlyWarping && CanSyncTime && !WarpSystem.Singleton.WaitingSubspaceIdFromServer)
             {
                 var targetTime = WarpSystem.Singleton.CurrentSubspaceTime;
                 var currentError = TimeUtil.SecondsToMilliseconds(CurrentErrorSec);

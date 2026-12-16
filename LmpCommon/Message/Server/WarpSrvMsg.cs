@@ -1,4 +1,4 @@
-﻿using Lidgren.Network;
+using Lidgren.Network;
 using LmpCommon.Enums;
 using LmpCommon.Message.Data.Warp;
 using LmpCommon.Message.Server.Base;
@@ -22,7 +22,8 @@ namespace LmpCommon.Message.Server
             [(ushort)WarpMessageType.SubspacesReply] = typeof(WarpSubspacesReplyMsgData),
             [(ushort)WarpMessageType.NewSubspace] = typeof(WarpNewSubspaceMsgData),
             [(ushort)WarpMessageType.ChangeSubspace] = typeof(WarpChangeSubspaceMsgData),
-            [(ushort)WarpMessageType.WarpingTime] = typeof(WarpingTimeMsgData)
+            [(ushort)WarpMessageType.WarpingTime] = typeof(WarpingTimeMsgData),
+            [(ushort)WarpMessageType.SharedState] = typeof(WarpSharedStateMsgData)
         };
 
         public override ServerMessageType MessageType => ServerMessageType.Warp;

@@ -1,0 +1,267 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using KSP.UI.Screens;
+using LmpClient.Base;
+using LmpClient.Network;
+using LmpClient.Systems.Lock;
+using LmpClient.Systems.SettingsSys;
+using LmpClient.Systems.VesselSwitcherSys;
+using LmpClient.Systems.Warp;
+using LmpClient.Utilities;
+using LmpClient.VesselUtilities;
+using LmpCommon.Enums;
+using UnityEngine;
+
+namespace LmpClient.Systems.CoopDev
+{
+    /// <summary>
+    /// LunaCoop developer test harness. Completely inert unless the file
+    /// GameData/LunaMultiplayer/Data/coop-dev.txt exists (it is never shipped).
+    /// Reads commands from Data/coop-cmd.txt (one per line, file is deleted after reading),
+    /// logs results to Data/coop-dev.log and writes the game state to Data/coop-status.txt twice a second.
+    /// </summary>
+    public class CoopDevSystem : System<CoopDevSystem>
+    {
+        public CoopDevSystem() => SetupRoutine(new RoutineDefinition(250, RoutineExecution.Update, Tick));
+
+        protected override bool AlwaysEnabled => true;
+        public override string SystemName { get; } = nameof(CoopDevSystem);
+
+        private static string DataDir => CommonUtil.CombinePaths(MainSystem.KspPath, "GameData", "LunaMultiplayer", "Data");
+        private static string FlagFile => Path.Combine(DataDir, "coop-dev.txt");
+        private static string CmdFile => Path.Combine(DataDir, "coop-cmd.txt");
+        private static string LogFile => Path.Combine(DataDir, "coop-dev.log");
+        private static string StatusFile => Path.Combine(DataDir, "coop-status.txt");
+
+        private bool? _active;
+        private float _lastStatus;
+        private bool _autoConnectDone;
+
+        /// <summary>Extra lines other co-op systems can publish into the status file.</summary>
+        public static readonly Dictionary<string, string> Extra = new Dictionary<string, string>();
+
+        private bool Active
+        {
+            get
+            {
+                if (!_active.HasValue)
+                    _active = File.Exists(FlagFile);
+                return _active.Value;
+            }
+        }
+
+        private void Tick()
+        {
+            if (string.IsNullOrEmpty(MainSystem.KspPath) || !Active) return;
+
+            try
+            {
+                if (!_autoConnectDone && HighLogic.LoadedScene == GameScenes.MAINMENU && MainSystem.NetworkState <= ClientState.Disconnected)
+                {
+                    var flag = File.ReadAllText(FlagFile);
+                    if (flag.Contains("autoconnect"))
+                    {
+                        _autoConnectDone = true;
+                        Log("autoconnect");
+                        Connect();
+                    }
+                }
+
+                if (File.Exists(CmdFile))
+                {
+                    var lines = File.ReadAllLines(CmdFile);
+                    File.Delete(CmdFile);
+                    foreach (var line in lines)
+                    {
+                        var trimmed = line.Trim();
+                        if (trimmed.Length == 0 || trimmed.StartsWith("#")) continue;
+                        try
+                        {
+                            Log("> " + trimmed + " => " + Execute(trimmed));
+                        }
+                        catch (Exception e)
+                        {
+                            Log("> " + trimmed + " => ERROR " + e.Message);
+                        }
+                    }
+                }
+
+                if (Time.realtimeSinceStartup - _lastStatus > 0.5f)
+                {
+                    _lastStatus = Time.realtimeSinceStartup;
+                    File.WriteAllText(StatusFile, BuildStatus());
+                }
+            }
+            catch (Exception e)
+            {
+                LunaLog.LogError($"[CoopDev] {e}");
+            }
+        }
+
+        private static void Log(string text)
+        {
+            File.AppendAllText(LogFile, $"[{DateTime.Now:HH:mm:ss.fff}] {text}\n");
+        }
+
+        private static void Connect()
+        {
+            var server = SettingsSystem.CurrentSettings.Servers[0];
+            NetworkConnection.ConnectToServer(server.Address, server.Port, server.Password);
+        }
+
+        private static string Execute(string command)
+        {
+            var parts = command.Split(new[] { ' ' }, 2);
+            var verb = parts[0].ToLowerInvariant();
+            var arg = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+            var vessel = FlightGlobals.ActiveVessel;
+
+            switch (verb)
+            {
+                case "connect":
+                    Connect();
+                    return "connecting";
+                case "disconnect":
+                    NetworkConnection.Disconnect("coop-dev disconnect");
+                    return "ok";
+                case "scene":
+                    switch (arg)
+                    {
+                        case "spacecenter": HighLogic.LoadScene(GameScenes.SPACECENTER); break;
+                        case "tracking": HighLogic.LoadScene(GameScenes.TRACKSTATION); break;
+                        case "mainmenu": HighLogic.LoadScene(GameScenes.MAINMENU); break;
+                        default: return "unknown scene";
+                    }
+                    return "loading " + arg;
+                case "launch":
+                    {
+                        var path = Path.Combine(MainSystem.KspPath, arg);
+                        if (!File.Exists(path)) return "no craft at " + path;
+                        var craftNode = ConfigNode.Load(path);
+                        var manifest = VesselCrewManifest.FromConfigNode(craftNode);
+                        manifest = HighLogic.CurrentGame.CrewRoster.DefaultCrewForVessel(craftNode, manifest);
+                        FlightDriver.StartWithNewLaunch(path, "Squad/Flags/default", "LaunchPad", manifest);
+                        return "launching " + arg;
+                    }
+                case "throttle":
+                    FlightInputHandler.state.mainThrottle = Mathf.Clamp01(float.Parse(arg, CultureInfo.InvariantCulture));
+                    return "throttle " + FlightInputHandler.state.mainThrottle;
+                case "stage":
+                    StageManager.ActivateNextStage();
+                    return "staged";
+                case "sas":
+                    vessel.ActionGroups.SetGroup(KSPActionGroup.SAS, arg == "on");
+                    return "sas " + arg;
+                case "sasmode":
+                    vessel.Autopilot.SetMode((VesselAutopilot.AutopilotMode)Enum.Parse(typeof(VesselAutopilot.AutopilotMode), arg, true));
+                    return "sas mode " + vessel.Autopilot.Mode;
+                case "rcs":
+                    vessel.ActionGroups.SetGroup(KSPActionGroup.RCS, arg == "on");
+                    return "rcs " + arg;
+                case "setorbit":
+                    {
+                        // setorbit <body> <altitude km>
+                        var a = arg.Split(' ');
+                        var body = FlightGlobals.Bodies.Find(b => b.bodyName.Equals(a[0], StringComparison.OrdinalIgnoreCase));
+                        var sma = body.Radius + double.Parse(a[1], CultureInfo.InvariantCulture) * 1000;
+                        FlightGlobals.fetch.SetShipOrbit(body.flightGlobalsIndex, 0, sma, 0, 0, 0, 0, 0);
+                        return $"orbit {body.bodyName} sma {sma}";
+                    }
+                case "warp":
+                    TimeWarp.fetch.Mode = TimeWarp.Modes.HIGH;
+                    TimeWarp.SetRate(int.Parse(arg), false);
+                    return "requested rails " + arg;
+                case "warpphys":
+                    TimeWarp.fetch.Mode = TimeWarp.Modes.LOW;
+                    TimeWarp.SetRate(int.Parse(arg), false);
+                    return "requested physics " + arg;
+                case "stopwarp":
+                    TimeWarp.SetRate(0, false);
+                    return "requested stop";
+                case "switch":
+                    {
+                        var target = FlightGlobals.Vessels.Find(v => v.vesselName.IndexOf(arg, StringComparison.OrdinalIgnoreCase) >= 0 || v.id.ToString().StartsWith(arg));
+                        if (target == null) return "no vessel matching " + arg;
+                        VesselSwitcherSystem.Singleton.SwitchToVessel(target);
+                        return "switching to " + target.vesselName;
+                    }
+                case "quit":
+                    Application.Quit();
+                    return "quitting";
+                default:
+                    return CoopDevCommands.TryExecute(verb, arg, out var result) ? result : "unknown command";
+            }
+        }
+
+        private static string BuildStatus()
+        {
+            var sb = new StringBuilder();
+            var inv = CultureInfo.InvariantCulture;
+            sb.AppendLine($"realtime={Time.realtimeSinceStartup.ToString("F2", inv)}");
+            sb.AppendLine($"clock={DateTime.UtcNow:HH:mm:ss.fff}");
+            sb.AppendLine($"scene={HighLogic.LoadedScene}");
+            sb.AppendLine($"network={MainSystem.NetworkState}");
+            sb.AppendLine($"fps={(1f / Time.smoothDeltaTime).ToString("F0", inv)}");
+            if (HighLogic.LoadedSceneIsGame || HighLogic.LoadedScene == GameScenes.TRACKSTATION)
+            {
+                sb.AppendLine($"ut={Planetarium.GetUniversalTime().ToString("F3", inv)}");
+                if (TimeWarp.fetch != null)
+                    sb.AppendLine($"warp=index:{TimeWarp.CurrentRateIndex} mode:{TimeWarp.WarpMode} rate:{TimeWarp.CurrentRate.ToString("F1", inv)}");
+                if (MainSystem.NetworkState >= ClientState.Running)
+                {
+                    sb.AppendLine($"shared={WarpSystem.Singleton.Shared.StatusText}");
+                    sb.AppendLine($"sharedTarget={WarpSystem.Singleton.CurrentSubspaceTime.ToString("F3", inv)} subspace={WarpSystem.Singleton.CurrentSubspace}");
+                    sb.AppendLine($"limits=rails:{WarpSystem.Singleton.Shared.LocalMaxRails} physics:{WarpSystem.Singleton.Shared.LocalMaxPhysics} reason:{WarpSystem.Singleton.Shared.LocalLimitReason}");
+                    sb.AppendLine($"spectating={VesselCommon.IsSpectating}");
+                }
+            }
+
+            if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null)
+            {
+                var v = FlightGlobals.ActiveVessel;
+                var owner = MainSystem.NetworkState >= ClientState.Running ? LockSystem.LockQuery.GetControlLockOwner(v.id) : "";
+                sb.AppendLine($"active={v.vesselName} id={v.id} sit={v.situation} alt={v.altitude.ToString("F1", inv)} srfSpeed={v.srfSpeed.ToString("F2", inv)} throttle={v.ctrlState.mainThrottle.ToString("F2", inv)} stage={v.currentStage} controlOwner={owner}");
+                sb.AppendLine($"inputThrottle={FlightInputHandler.state.mainThrottle.ToString("F2", inv)} sas={v.ActionGroups[KSPActionGroup.SAS]} rcs={v.ActionGroups[KSPActionGroup.RCS]}");
+            }
+
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                foreach (var v in FlightGlobals.VesselsLoaded)
+                {
+                    if (v == null || v.mainBody == null) continue;
+                    var flames = 0;
+                    foreach (var p in v.parts)
+                        foreach (var e in p.FindModulesImplementing<ModuleEngines>())
+                            if (e.EngineIgnited && e.finalThrust > 0) flames++;
+                    sb.AppendLine($"vessel id={v.id} name={v.vesselName} packed={v.packed} lat={v.latitude.ToString("F6", inv)} lon={v.longitude.ToString("F6", inv)} alt={v.altitude.ToString("F2", inv)} srfVel={v.srf_velocity.magnitude.ToString("F2", inv)} thrustingEngines={flames}");
+                }
+            }
+
+            lock (Extra)
+            {
+                foreach (var kv in Extra)
+                    sb.AppendLine($"{kv.Key}={kv.Value}");
+            }
+            return sb.ToString();
+        }
+    }
+
+    /// <summary>Hook for later co-op systems to add harness commands without touching the switch above.</summary>
+    public static class CoopDevCommands
+    {
+        public delegate bool Handler(string verb, string arg, out string result);
+        public static event Handler Handlers;
+
+        public static bool TryExecute(string verb, string arg, out string result)
+        {
+            result = null;
+            if (Handlers == null) return false;
+            foreach (Handler h in Handlers.GetInvocationList())
+                if (h(verb, arg, out result)) return true;
+            return false;
+        }
+    }
+}

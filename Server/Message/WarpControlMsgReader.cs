@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using LmpCommon.Message.Data.Warp;
 using LmpCommon.Message.Interface;
 using LmpCommon.Message.Types;
@@ -25,6 +25,12 @@ namespace Server.Message
                     break;
                 case WarpMessageType.WarpingTime:
                     WarpReceiver.HandleWarpingTime(client, (WarpingTimeMsgData)messageData);
+                    break;
+                case WarpMessageType.SharedRequest:
+                    SharedWarpSystem.HandleRequest(client, (WarpSharedRequestMsgData)messageData);
+                    break;
+                case WarpMessageType.SharedLimits:
+                    SharedWarpSystem.HandleLimits(client, (WarpSharedLimitsMsgData)messageData);
                     break;
                 case WarpMessageType.SubspacesRequest:
                     WarpReceiver.HandleSubspaceRequest(client);

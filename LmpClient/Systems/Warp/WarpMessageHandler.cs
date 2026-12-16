@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using LmpClient.Base;
 using LmpClient.Base.Interface;
 using LmpClient.Systems.SettingsSys;
@@ -70,6 +70,9 @@ namespace LmpClient.Systems.Warp
                         if (data.PlayerName != SettingsSystem.CurrentSettings.PlayerName && !System.CurrentlyWarping)
                             System.WarpingSubspaceTime = data.ServerTimeDifference;
                     }
+                    break;
+                case WarpMessageType.SharedState:
+                    System.Shared.OnStateReceived((WarpSharedStateMsgData)msgData);
                     break;
                 default:
                     {

@@ -1,4 +1,4 @@
-﻿using HarmonyLib;
+using HarmonyLib;
 using LmpClient.Systems.Warp;
 using LmpCommon.Enums;
 
@@ -18,6 +18,9 @@ namespace LmpClient.Harmony
         private static bool PrefixSetRate(ref int rate_index, ref bool instant, ref bool postScreenMessage)
         {
             if (MainSystem.NetworkState < ClientState.Connected) return true;
+
+            //LunaCoop: shared warp - the server decides, local changes become requests
+            if (SharedWarpController.Active) return WarpSystem.Singleton.Shared.InterceptSetRate(rate_index);
 
             return WarpSystem.Singleton.WarpValidation();
         }
