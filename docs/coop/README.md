@@ -56,6 +56,8 @@ The **LunaCoop** window opens by itself once you join a co-op server. It sits at
   - **Release control to copilot** hands the controls to whoever is watching.
 - **Different ships:** after staging, the copilot can switch to the separated stage and press **Take control**.
   From then on each game flies its own vessel and shows the other one live.
+- **Launch site:** you see the other player's rocket or kerbal at the pad (LMP hid them inside its safety bubble).
+  You can't launch onto a pad their vessel occupies; you get a message instead.
 - **Link** shows your ping. The details show how far behind each replayed ship is drawn and how it is predicted
   forward.
 
@@ -78,14 +80,30 @@ The **LunaCoop** window opens by itself once you join a co-op server. It sits at
 | 60–100 ms one-way, 1% loss | 1 cm / 3–15 cm | 1–4 cm | 14 vs 11 m/s² |
 | 150–250 ms, 3% loss | 1–5 cm / 10–50 cm | 1–4 cm | 19 vs 12 m/s² |
 
-Measured on a rocket under full thrust at 150–400 m/s.
+Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100 ms, 1% loss:
+
+| Case | Replica error (mean / p99) | Handover step |
+|---|---|---|
+| Upper stage while the other player flies the separated booster | 1–2 cm / 10–35 cm | — |
+| Tumbling, breaking booster flown by the copilot | 15–40 cm / 3–7 m | 10–40 cm |
+| Kerbal on EVA: walking, ladder, pushed around | 0–1 cm / 3–8 cm | 1–8 cm |
+| Kerbal on EVA falling off the pad and ragdolling | 8 cm / 1.6 m | 2–6 cm |
 
 ## Known limits
 
-- When a new vessel appears on the other player's screen (e.g. right after staging), it can snap into place once.
+- A stage that has just separated can be drawn a few metres off for its first half second, then slides into place.
+- A ragdolling kerbal or a breaking-up booster bounces unpredictably, so its replica can be 1–2 m off for a moment
+  at each impact.
 - Vessels far apart (outside the 2.5 km physics range) use LMP's normal sync.
-- Kerbals on EVA are streamed like any vessel, but this hasn't been tuned or tested yet.
+- Two players can't use the same launch site at once. If the other player's vessel is on the pad, your launch is
+  refused with a message until it has left. Leftovers nobody controls get KSP's usual "launch site not clear,
+  recover?" prompt.
 - Both players must run the same LunaCoop build.
+
+## Server notes
+
+- The server's `AutoDekessler` setting (minutes between debris clean-ups, in `Config/GeneralSettings.xml`) now spares debris a player
+  is controlling or replaying. In plain LMP, a short interval (e.g. 0.5 min) deletes a booster mid-flight.
 
 ## Developing
 
