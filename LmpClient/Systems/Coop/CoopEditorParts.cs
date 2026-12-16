@@ -1,3 +1,4 @@
+using System.Linq;
 using HarmonyLib;
 using LmpCommon.Coop;
 using System;
@@ -42,6 +43,8 @@ namespace LmpClient.Systems.Coop
             set => RootPartField.SetValue(Editor, value);
         }
 
+        public static int UndoLevel => Editor != null ? (int)UndoLevelField.GetValue(Editor) : 0;
+
         public static KerbalFSM Fsm => Editor != null ? FsmField.GetValue(Editor) as KerbalFSM : null;
 
         public static KFSMEvent FsmEvent(string name) => AccessTools.Field(typeof(EditorLogic), name)?.GetValue(Editor) as KFSMEvent;
@@ -49,6 +52,26 @@ namespace LmpClient.Systems.Coop
         public static void RestoreState(int offset) => RestoreStateMethod.Invoke(Editor, new object[] { offset });
 
         #region Writing
+
+        /// <summary>
+        /// Struts and fuel lines name their target by craftID ("tgt"). Rebuilt parts take their persistentId as
+        /// craftID, so write the target's persistentId there: the other games find the same part.
+        /// </summary>
+        private static CfgNode TargetById(CfgNode data, Part part)
+        {
+            if (!(part is CompoundPart)) return data;
+            for (var i = 0; i < data.Values.Count; i++)
+            {
+                if (data.Values[i].Key != "tgt" || !uint.TryParse(data.Values[i].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var craftId)) continue;
+                var target = EditorLogic.fetch?.ship?.parts.Find(p => p != null && p.craftID == craftId) ?? Part.allParts.FirstOrDefault(p => p != null && p.craftID == craftId);
+                uint persistentId = 0;
+                if (target != null) persistentId = target.persistentId;
+                else uint.TryParse(data.GetValue("tpersID"), NumberStyles.Integer, CultureInfo.InvariantCulture, out persistentId);
+                if (persistentId != 0)
+                    data.Values[i] = new KeyValuePair<string, string>("tgt", persistentId.ToString(CultureInfo.InvariantCulture));
+            }
+            return data;
+        }
 
         private static string Ref(Part p) => p.partInfo.name + "_" + p.persistentId.ToString(CultureInfo.InvariantCulture);
 
@@ -108,7 +131,7 @@ namespace LmpClient.Systems.Coop
             n.Nodes.Add(FromKsp(cn));
             cn = new ConfigNode("PARTDATA");
             part.OnSave(cn);
-            n.Nodes.Add(FromKsp(cn));
+            n.Nodes.Add(TargetById(FromKsp(cn), part));
             foreach (var m in part.Modules)
             {
                 cn = new ConfigNode("MODULE");
@@ -249,6 +272,8 @@ namespace LmpClient.Systems.Coop
                 UndoLevelField.SetValue(e, level);
             }
             backups.Add(craft);
+            // An editor opened empty has no crew manifest yet, and RestoreState would trip over it.
+            if (ShipConstruction.ShipManifest == null) ShipConstruction.ShipManifest = VesselCrewManifest.FromConfigNode(craft);
             RestoreState(1);
             if (e.ship != null)
                 foreach (var p in e.ship.parts)
@@ -283,11 +308,43 @@ namespace LmpClient.Systems.Coop
         public static void KeepIds(IList<Part> parts, IList<uint> ids)
         {
             for (var i = 0; i < parts.Count && i < ids.Count; i++)
+                KeepId(parts[i], ids[i]);
+        }
+
+        /// <summary>
+        /// Gives a part back its id. KSP hands out a new one when the old is still registered (the part it came
+        /// from is destroyed at the end of the frame), on every load, undo and redo; the shared build knows parts
+        /// by id, so a new id would look like a new part.
+        /// </summary>
+        public static void KeepId(Part part, uint id)
+        {
+            if (part == null || id == 0 || part.persistentId == id) return;
+            if (FlightGlobals.fetch != null)
             {
-                if (parts[i] == null || parts[i].persistentId == ids[i]) continue;
-                LunaLog.LogWarning($"[Coop] Editor: part {parts[i].partInfo?.name} got id {parts[i].persistentId}, keeping {ids[i]}");
-                parts[i].persistentId = ids[i];
+                var registry = FlightGlobals.PersistentLoadedPartIds;
+                if (registry.TryGetValue(id, out var other) && other != null && other != part && other.gameObject != null)
+                {
+                    LunaLog.LogWarning($"[Coop] Editor: part {part.partInfo?.name} got id {part.persistentId}; {id} belongs to a live {other.partInfo?.name}");
+                    return;
+                }
+                if (registry.TryGetValue(part.persistentId, out var self) && self == part) registry.Remove(part.persistentId);
+                registry.Remove(id);
+                registry.Add(id, part);
             }
+            part.persistentId = id;
+        }
+
+        /// <summary>The persistentIds a craft node lists, in the order of its PART nodes (the order LoadShip builds them).</summary>
+        public static List<uint> CraftIds(ConfigNode craft)
+        {
+            var ids = new List<uint>();
+            if (craft == null) return ids;
+            foreach (var n in craft.GetNodes("PART"))
+            {
+                uint.TryParse(n.GetValue("persistentId"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id);
+                ids.Add(id);
+            }
+            return ids;
         }
 
         public static void Tint(Part root, Color color, bool on)
@@ -358,6 +415,15 @@ namespace LmpClient.Systems.Coop
             t.Field("otherPartNode").SetValue(parentNode);
             t.Field("position").SetValue(part.transform.position);
             t.Field("rotation").SetValue(part.transform.rotation);
+            if (part == SelectedPart && Fsm?.currentStateName == "st_place")
+            {
+                // The part in hand: what a click does, through the editor's own attach event.
+                AccessTools.Field(typeof(EditorLogic), "attachment").SetValue(Editor, attach);
+                Fsm.RunEvent(FsmEvent("on_partAttached"));
+                part.gameObject.SetLayerRecursive(LayerShip, true, IgnoreMask);
+                GameEvents.onEditorPartEvent.Fire(ConstructionEventType.PartAttached, part);
+                return part.parent == parent;
+            }
             AttachPartMethod.Invoke(Editor, new[] { part, attach });
             part.gameObject.SetLayerRecursive(LayerShip, true, IgnoreMask);
             Editor.SetBackup();

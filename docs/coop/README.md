@@ -99,6 +99,8 @@ part settings, staging, the craft's name.
   The other assemblies stay. **Save** saves your craft to your own craft list.
 - **Launch** launches the assembly you work on. The build stays as it was for the next launch.
 - The build is kept on the server (`Universe/CoopEditor`), so it is still there tomorrow.
+- **Rough edges.** Undoing an attach removes the attached parts, as in stock (Redo brings them back). While you hold
+  a part, your friend's changes to it wait until you put it down. The VAB has had a full two-game test, the SPH a short one.
 
 ## How it works (short)
 

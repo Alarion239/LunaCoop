@@ -112,6 +112,9 @@ namespace LmpClient.Systems.Coop
                         var loose = Find(a[0]);
                         var target = Find(a[1]);
                         if (loose == null || target == null) { result = "no such part"; return true; }
+                        // As with the mouse: nothing attaches to a part someone else holds, and only to the craft worked on.
+                        if (sys.HeldByOther(target) != null) { result = "held by " + sys.HeldByOther(target); return true; }
+                        if (!EditorLogic.fetch.ship.Contains(target)) { result = "target is not on the craft"; return true; }
                         var ok = CoopEditorParts.AttachStack(loose, target, a.Length > 2 ? a[2] : "bottom", a.Length > 3 ? a[3] : "top");
                         result = ok ? "joined" : "can't attach there";
                         return true;
@@ -122,8 +125,12 @@ namespace LmpClient.Systems.Coop
                         if (part == null) { result = "no such part"; return true; }
                         if (EditorLogic.fetch.ship.Contains(part) && part != CoopEditorParts.RootPart)
                         {
-                            EditorLogic.DeletePart(part);
-                            EditorLogic.fetch.SetBackup();
+                            // What a player does: pick it up (it comes off the craft), then drop it on the parts list.
+                            CoopEditorParts.SelectedPart = part;
+                            CoopEditorParts.Fsm.RunEvent(CoopEditorParts.FsmEvent("on_partPicked"));
+                            CoopEditorParts.Fsm.RunEvent(CoopEditorParts.FsmEvent("on_partDeleted"));
+                            result = $"deleted state={CoopEditorParts.Fsm.currentStateName}";
+                            return true;
                         }
                         else
                         {
@@ -203,7 +210,18 @@ namespace LmpClient.Systems.Coop
                     result = "named " + arg;
                     return true;
                 case "ed.launch":
-                    EditorLogic.fetch.launchVessel();
+                    // "force" skips KSP's pre-flight checks (a test career may have no funds).
+                    if (arg == "force")
+                    {
+                        // What launchVessel does once its checks pass: save the craft, then go.
+                        var e = EditorLogic.fetch;
+                        e.ship.shipName = e.shipNameField.text;
+                        var path = ShipConstruction.SaveShip(KSPUtil.SanitizeString(e.ship.shipName, '_', true));
+                        HarmonyLib.AccessTools.Field(typeof(EditorLogic), "savedCraftPath").SetValue(e, path);
+                        HarmonyLib.AccessTools.Field(typeof(EditorLogic), "launchSiteName").SetValue(e, "LaunchPad");
+                        HarmonyLib.AccessTools.Method(typeof(EditorLogic), "goForLaunch").Invoke(e, null);
+                    }
+                    else EditorLogic.fetch.launchVessel();
                     result = "launching";
                     return true;
             }

@@ -395,10 +395,12 @@ namespace LmpClient.Windows.Coop
             {
                 var a = Assemblies[i];
                 GUILayout.BeginHorizontal();
-                Dot(a.Mine ? Green : a.Holder != null ? Amber : Grey);
+                Dot(a.Mine || a.Holder == Me ? Green : a.Holder != null ? Amber : Grey);
                 GUILayout.Label($"{a.Name} · {a.Parts} part{(a.Parts == 1 ? "" : "s")}" + (a.Mine ? " (yours)" : ""), _small);
                 GUILayout.FlexibleSpace();
-                if (a.Holder != null && !a.Mine)
+                if (a.Holder == Me && !a.Mine)
+                    GUILayout.Label("in your hand", _small);
+                else if (a.Holder != null && !a.Mine)
                     GUILayout.Label($"{a.Holder} has it", Tinted(_small, Amber));
                 else if (!a.Mine && GUILayout.Button(new GUIContent("Work on", "Make this the assembly you build on; yours is left where it is"), _smallButton, GUILayout.Width(62)))
                 {

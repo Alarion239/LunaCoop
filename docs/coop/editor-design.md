@@ -48,6 +48,18 @@ A build is a set of **part records**, keyed by the part's `persistentId`:
     goes back where it was, with a short message.
 - **The game is authoritative for its own pending changes.** A change made locally is never undone by an older echo
   from the server. When the server's merged result differs from what the game shows, the game rebuilds that assembly.
+  - Before rebuilding, the game sends what it changed since its last commit.
+  - It then rebuilds from the server's build **with its own unanswered commits laid over it**, in order. So a part it
+    just deleted, attached or picked up stays that way, even when a partner's change to the same craft arrives first.
+  - A commit the server refuses is dropped from that overlay, and its parts are rebuilt as the server has them. If
+    the refused commit also put something down, the game sends that release again, so nothing stays held.
+- **Parts keep their `persistentId`.** KSP hands out new ids whenever it loads a craft while the old parts are still
+  registered: on Undo, Redo and every rebuild, and for the part in hand. After each `RestoreState` the game puts back
+  the ids the undo step recorded (and those of the part in hand), and fixes KSP's id registry to match. Otherwise an
+  undo would look like the whole craft being deleted and built anew.
+- **A rebuilt part's first frames don't count as a change.** Parts settle their module state over a few frames after
+  they load. That drift becomes the new base, but how parts hang together (`link`, `attN`, `srfN`, `sym`) never does,
+  so a part the player attaches in those frames still goes out.
 - **If a change can't apply because its part is gone, that part is left loose where it was.** For example, a player
   attaches to a tank that the other player has just deleted.
 
@@ -133,4 +145,7 @@ code, and it has unit tests.
 - **Two players changing the same field of the same part at once** (for example both dragging one fuel slider): the
   last one wins.
 - **Crew assignment is per player.** Each game picks its own crew when it launches.
-- **Struts and fuel lines can't join two assemblies.** As in stock, they work only within one assembly.
+- **Struts and fuel lines can't join two assemblies.** As in stock, they work only within one assembly. Their target
+  is stored by `persistentId`, so they find the same part in every game.
+- **Undoing an attach removes the attached parts**, as in stock (they were loose before, and the undo step only knows
+  the craft). Redo brings them back, with the same parts.

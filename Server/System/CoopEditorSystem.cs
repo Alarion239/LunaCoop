@@ -135,13 +135,15 @@ namespace Server.System
         private static void Leave(ClientStructure client, Building b, string why)
         {
             var wasMember = b.Members.Remove(client);
-            if (b.Doc.ReleaseAll(client.PlayerName))
+            // Holds go by player name: a late disconnect of an old connection must not drop what the new one holds.
+            var stillHere = b.Members.Any(m => m.PlayerName == client.PlayerName);
+            if (!stillHere && b.Doc.ReleaseAll(client.PlayerName))
             {
                 b.Doc.Rev++;
                 SendUpdate(b, client.PlayerName, 0, new List<EditorOp>());
                 ScheduleSave(b);
             }
-            if (!wasMember) return;
+            if (!wasMember || stillHere) return;
             LunaLog.Normal($"[Coop] {client.PlayerName} left the {b.Name} {why}");
             var text = string.IsNullOrEmpty(why) ? $"{client.PlayerName} left the {b.Name}" : $"{client.PlayerName} {why}";
             foreach (var m in b.Members)

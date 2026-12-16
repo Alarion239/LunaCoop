@@ -226,5 +226,77 @@ namespace LmpCommonTest.Coop
             foreach (var id in server.Parts.Keys)
                 Assert.AreEqual(server.RecordText(id), mirror.RecordText(id));
         }
+
+        [TestMethod]
+        public void ViewKeepsOwnDeleteWhenAForeignUpdateArrivesFirst()
+        {
+            // B deleted tank 2 (commit not answered yet) when A's change to tank 1 arrives: B's rebuild must not bring 2 back.
+            var shared = new EditorDoc();
+            shared.ApplyOp(Create(1, Tank(1, "link = fuelTank_2\n")));
+            shared.ApplyOp(Create(2, Tank(2)));
+            var bDelete = Commit(Patch(1, Tank(1, "link = fuelTank_2\n"), Tank(1)), new EditorOp(EditorOpKind.Remove, 2, string.Empty));
+            shared.ApplyOp(Patch(1, Tank(1, "link = fuelTank_2\n"), Tank(1, "link = fuelTank_2\n").Replace("amount = 180", "amount = 50")));
+
+            var view = shared.Fork();
+            view.ApplyUnchecked(bDelete, "B");
+            Assert.IsFalse(view.Parts.ContainsKey(2));
+            Assert.AreEqual("50", view.Parts[1].Nodes[1].GetValue("amount"), "A's change is kept");
+            Assert.IsTrue(shared.Parts.ContainsKey(2), "the fork leaves the shared build alone");
+            Assert.AreEqual(1, view.Tree(1).Count);
+        }
+
+        [TestMethod]
+        public void ViewDetachesThePartInHand()
+        {
+            var shared = new EditorDoc();
+            shared.ApplyOp(Create(1, Tank(1, "link = fuelTank_2\n")));
+            shared.ApplyOp(Create(2, Tank(2)));
+            var pick = Commit(Patch(1, Tank(1, "link = fuelTank_2\n"), Tank(1)));
+            pick.Hold.Add(2);
+            var view = shared.Fork();
+            view.ApplyUnchecked(pick, "B");
+            CollectionAssert.AreEquivalent(new uint[] { 1, 2 }, view.Roots());
+            Assert.AreEqual("B", view.HolderOf(2));
+            Assert.AreEqual(2, shared.Tree(1).Count);
+        }
+
+        [TestMethod]
+        public void RefusedCommitLeavesTheHoldAndAReleaseOnItsOwnClearsIt()
+        {
+            var doc = new EditorDoc();
+            doc.ApplyOp(Create(1, Tank(1)));
+            doc.ApplyOp(Create(5, Tank(5)));
+            var hold = Commit();
+            hold.Hold.Add(5);
+            Assert.IsTrue(doc.Apply(hold, "B").Accepted);
+            var grab = Commit();
+            grab.Hold.Add(1);
+            Assert.IsTrue(doc.Apply(grab, "A").Accepted);
+
+            // B drops 5 onto 1, which A holds: refused, so 5 stays held by B.
+            var drop = Commit(Patch(1, Tank(1), Tank(1, "link = fuelTank_5\n")));
+            drop.Release.Add(5);
+            Assert.IsFalse(doc.Apply(drop, "B").Accepted);
+            Assert.AreEqual("B", doc.HolderOf(5));
+
+            var again = Commit();
+            again.Release.Add(5);
+            Assert.IsTrue(doc.Apply(again, "B").Accepted);
+            Assert.IsNull(doc.HolderOf(5));
+        }
+
+        [TestMethod]
+        public void FilteredPatchLeavesTopologyOut()
+        {
+            var built = CfgNode.ParseBody(Tank(1));
+            var now = CfgNode.ParseBody(Tank(1, "link = fuelTank_9\n").Replace("isEnabled = True", "isEnabled = False"));
+            var drift = EditorRecord.MakePatch(built, now, k => !k.StartsWith("link:"));
+            var rebased = EditorRecord.ApplyPatch(built, drift);
+            Assert.AreEqual("False", rebased.Nodes[0].GetValue("isEnabled"));
+            Assert.IsFalse(EditorRecord.Links(rebased).Any());
+            var left = EditorRecord.MakePatch(rebased, now).WriteBody();
+            Assert.IsTrue(left.Contains("link:9"), "the attach still goes out");
+            Assert.IsFalse(left.Contains("MODULE"));
+        }
     }
 }

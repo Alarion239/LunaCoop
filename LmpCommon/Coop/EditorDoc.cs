@@ -241,7 +241,10 @@ namespace LmpCommon.Coop
         /// A patch turning <paramref name="from"/> into <paramref name="to"/>: for each changed entry a
         /// "__key = K" value followed by the entry, and "__del = K" for removed ones. Null if nothing changed.
         /// </summary>
-        public static CfgNode MakePatch(CfgNode from, CfgNode to)
+        public static CfgNode MakePatch(CfgNode from, CfgNode to) => MakePatch(from, to, null);
+
+        /// <summary>As <see cref="MakePatch(CfgNode,CfgNode)"/>, only for the entries whose merge key <paramref name="include"/> accepts.</summary>
+        public static CfgNode MakePatch(CfgNode from, CfgNode to, Func<string, bool> include)
         {
             var a = Entries(from);
             var b = Entries(to);
@@ -252,13 +255,14 @@ namespace LmpCommon.Coop
             foreach (var e in b)
             {
                 seen.Add(e.Key);
+                if (include != null && !include(e.Key)) continue;
                 if (old.TryGetValue(e.Key, out var o) && o.IsNode == e.IsNode && o.Text == e.Text) continue;
                 patch.AddValue(KeyMarker, e.Key);
                 if (e.IsNode) patch.Nodes.Add(e.Node);
                 else patch.AddValue(e.Name, e.Value);
             }
             foreach (var e in a)
-                if (!seen.Contains(e.Key))
+                if (!seen.Contains(e.Key) && (include == null || include(e.Key)))
                     patch.AddValue(DeleteMarker, e.Key);
             return patch.Values.Count == 0 && patch.Nodes.Count == 0 ? null : patch;
         }
@@ -514,6 +518,34 @@ namespace LmpCommon.Coop
             Tidy();
             Rev++;
             return result;
+        }
+
+        /// <summary>A copy sharing the records with this one (records are replaced, never changed in place).</summary>
+        public EditorDoc Fork()
+        {
+            var d = new EditorDoc { MainRoot = MainRoot, ShipName = ShipName, Rev = Rev };
+            foreach (var kv in Parts) d.Parts[kv.Key] = kv.Value;
+            foreach (var kv in Holds) d.Holds[kv.Key] = kv.Value;
+            return d;
+        }
+
+        /// <summary>
+        /// Applies a commit without the server's checks: a game's view of the build with its own changes the
+        /// server hasn't confirmed yet laid over the confirmed build.
+        /// </summary>
+        public void ApplyUnchecked(EditorCommit commit, string player)
+        {
+            foreach (var op in commit.Ops) ApplyOp(op);
+            foreach (var r in commit.Release)
+                if (Holds.TryGetValue(r, out var p) && p == player)
+                    Holds.Remove(r);
+            foreach (var h in commit.Hold)
+                if (Parts.ContainsKey(h))
+                    Holds[h] = player;
+            if (commit.SetMain && (MainRoot == commit.OldMain || !Parts.ContainsKey(MainRoot)))
+                MainRoot = commit.NewMain;
+            if (commit.ShipName != null) ShipName = commit.ShipName;
+            Tidy();
         }
 
         /// <summary>Applies one op without any checks (the games' mirror of the server's build). True if it changed something.</summary>

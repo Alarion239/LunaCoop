@@ -113,8 +113,14 @@ namespace LmpClient.Systems.Coop
         /// <summary>Pending parts another player changed meanwhile: rebuilt once our change is confirmed.</summary>
         private readonly HashSet<uint> _foreign = new HashSet<uint>();
         private readonly HashSet<uint> _dirty = new HashSet<uint>();
+        /// <summary>Changes that landed under the part in this game's hand: rebuilt once it is put down.</summary>
+        private readonly HashSet<uint> _deferred = new HashSet<uint>();
         private readonly Dictionary<uint, Ghost> _ghosts = new Dictionary<uint, Ghost>();
         private readonly HashSet<uint> _rebase = new HashSet<uint>();
+        /// <summary>Our commits the server hasn't answered yet, oldest first: laid over the shared build whenever we rebuild.</summary>
+        private readonly List<EditorCommit> _unconfirmed = new List<EditorCommit>();
+        /// <summary>Holds to let go of again: their release was in a commit the server refused.</summary>
+        private readonly HashSet<uint> _releaseAgain = new HashSet<uint>();
 
         private uint _focusRoot;
         private uint _myHold;
@@ -182,8 +188,11 @@ namespace LmpClient.Systems.Coop
             _commitHold.Clear();
             _foreign.Clear();
             _dirty.Clear();
+            _deferred.Clear();
             _ghosts.Clear();
             _rebase.Clear();
+            _unconfirmed.Clear();
+            _releaseAgain.Clear();
             Others.Clear();
             _focusRoot = 0;
             _myHold = 0;
@@ -194,13 +203,15 @@ namespace LmpClient.Systems.Coop
 
         private void OnSceneReady(GameScenes scene)
         {
+            // The editor reports itself ready more than once; leaving it (OnSceneLoadRequested) is what ends a visit.
+            if (Facility >= 0 && scene == GameScenes.EDITOR) return;
             Reset();
             _sceneSince = Time.realtimeSinceStartup;
         }
 
         private void OnSceneLoadRequested(GameScenes target)
         {
-            if (!Joined || Facility < 0) return;
+            if (Facility < 0) return; // a Join went out: always say goodbye, even if the build hasn't arrived yet
             // Send what changed last, then leave. Whatever this game holds stays in the build, loose.
             Publish(force: true);
             var why = target == GameScenes.FLIGHT ? $"launched {EditorLogic.fetch?.ship?.shipName}" : _leaveText;
@@ -307,9 +318,20 @@ namespace LmpClient.Systems.Coop
             try
             {
                 if (_rebase.Count > 0 && Time.frameCount >= _rebaseFrame) Rebase();
-                if (_dirty.Count > 0 && !_applying) Reconcile();
-
                 if (Time.frameCount < _quietUntilFrame) return;
+                if (_deferred.Count > 0 && CoopEditorParts.SelectedPart == null)
+                {
+                    _dirty.UnionWith(_deferred);
+                    _deferred.Clear();
+                }
+                if (_dirty.Count > 0 && !_applying)
+                {
+                    // Our own changes go out first: the rebuild lays them over the shared build, so it can't undo them.
+                    Publish(force: true);
+                    Reconcile();
+                    return;
+                }
+
                 var now = Time.realtimeSinceStartup;
                 if (_changed && now - _lastPublish > 0.1f)
                 {
@@ -387,6 +409,9 @@ namespace LmpClient.Systems.Coop
             _pending.Clear();
             _foreign.Clear();
             _dirty.Clear();
+            _unconfirmed.Clear();
+            _commitParts.Clear();
+            _commitHold.Clear();
 
             if (Shared.Parts.Count == 0)
             {
@@ -430,6 +455,7 @@ namespace LmpClient.Systems.Coop
         /// <summary>The server applied our commit: parts it touched are ours no more; rebuild those someone else changed meanwhile.</summary>
         private void Confirm(int commitId)
         {
+            _unconfirmed.RemoveAll(c => c.CommitId == commitId);
             if (!_commitParts.TryGetValue(commitId, out var ids)) return;
             _commitParts.Remove(commitId);
             _commitHold.Remove(commitId);
@@ -461,6 +487,17 @@ namespace LmpClient.Systems.Coop
                     _dirty.Add(id);
                 }
             _commitParts.Remove(m.CommitId);
+
+            // A refused commit that put something down leaves it held on the server: put it down again.
+            var refused = _unconfirmed.FirstOrDefault(c => c.CommitId == m.CommitId);
+            _unconfirmed.RemoveAll(c => c.CommitId == m.CommitId);
+            if (refused != null)
+                foreach (var r in refused.Release)
+                    if (r != _myHold)
+                    {
+                        _releaseAgain.Add(r);
+                        _changed = true;
+                    }
 
             // We tried to pick up something another player got first: let go of it.
             if (_commitHold.TryGetValue(m.CommitId, out var held) && held == _myHold && _myHold != 0)
@@ -530,13 +567,25 @@ namespace LmpClient.Systems.Coop
             foreach (var kv in local)
             {
                 var id = kv.Key;
-                var rec = CoopEditorParts.Record(kv.Value.Part);
-                if (_known.TryGetValue(id, out var known) && (Shared.Parts.ContainsKey(id) || _pending.ContainsKey(id)))
+                if (kv.Value.Scope == Scope.Held && _known.ContainsKey(id) && (Shared.Parts.ContainsKey(id) || _pending.ContainsKey(id)))
                 {
+                    // In hand it moves every frame; the pose stream shows that. Its new state goes out when it is put down.
+                    _scope[id] = Scope.Held;
+                    continue;
+                }
+                var rec = CoopEditorParts.Record(kv.Value.Part);
+                if (_known.TryGetValue(id, out var known))
+                {
+                    if (!Shared.Parts.ContainsKey(id) && !_pending.ContainsKey(id))
+                    {
+                        // Someone else removed it (or the server refused it): the rebuild takes it away here too.
+                        _dirty.Add(id);
+                        continue;
+                    }
                     var patch = EditorRecord.MakePatch(known, rec);
                     if (patch != null) ops.Add(new EditorOp(EditorOpKind.Patch, id, patch.WriteBody()));
                 }
-                else if (!_known.ContainsKey(id) || !Shared.Parts.ContainsKey(id))
+                else
                 {
                     ops.Add(new EditorOp(EditorOpKind.Create, id, rec.WriteBody()));
                 }
@@ -565,13 +614,17 @@ namespace LmpClient.Systems.Coop
             // The part in hand.
             var selected = CoopEditorParts.SelectedPart;
             var held = selected != null && local.ContainsKey(selected.persistentId) ? selected.persistentId : 0u;
-            uint release = 0, hold = 0;
+            uint hold = 0;
+            var releases = new List<uint>();
             if (held != _myHold)
             {
-                release = _myHold;
+                if (_myHold != 0) releases.Add(_myHold);
                 hold = held;
                 _myHold = held;
             }
+            foreach (var r in _releaseAgain)
+                if (r != _myHold && !releases.Contains(r)) releases.Add(r);
+            _releaseAgain.Clear();
 
             // The craft's root moved (load, new, re-root) while this game works on the craft.
             var rootPart = CoopEditorParts.RootPart;
@@ -590,7 +643,7 @@ namespace LmpClient.Systems.Coop
             if (nameField != null && focus != 0 && IsMainFocus() && nameField.text != Shared.ShipName)
                 shipName = nameField.text;
 
-            if (ops.Count == 0 && hold == 0 && release == 0 && !setMain && shipName == null)
+            if (ops.Count == 0 && hold == 0 && releases.Count == 0 && !setMain && shipName == null)
             {
                 Stats = $"scan {watch.ElapsedMilliseconds} ms, {local.Count} parts";
                 return;
@@ -605,6 +658,11 @@ namespace LmpClient.Systems.Coop
             }
             _commitParts[commitId] = touched;
             if (hold != 0) _commitHold[commitId] = hold;
+            var commit = new EditorCommit { CommitId = commitId, SetMain = setMain, OldMain = oldMain, NewMain = focus, ShipName = shipName };
+            commit.Ops.AddRange(ops);
+            if (hold != 0) commit.Hold.Add(hold);
+            commit.Release.AddRange(releases);
+            _unconfirmed.Add(commit);
 
             Send(CoopEditorMsgKind.Commit, d =>
             {
@@ -617,10 +675,10 @@ namespace LmpClient.Systems.Coop
                     d.HoldIds = new[] { hold };
                     d.HoldPlayers = new[] { Me };
                 }
-                if (release != 0)
+                if (releases.Count > 0)
                 {
-                    d.ReleaseCount = 1;
-                    d.ReleaseIds = new[] { release };
+                    d.ReleaseCount = releases.Count;
+                    d.ReleaseIds = releases.ToArray();
                 }
                 d.SetMain = setMain;
                 d.OldMain = oldMain;
@@ -633,11 +691,12 @@ namespace LmpClient.Systems.Coop
             });
             _commits++;
             Stats = $"commit {commitId}: {ops.Count} ops, scan {watch.ElapsedMilliseconds} ms, {local.Count} parts";
-            if (ops.Count > 0 || hold != 0 || release != 0)
+            if (ops.Count > 0 || hold != 0 || releases.Count > 0)
                 LunaLog.Log($"[Coop] Editor: commit {commitId}: {ops.Count(o => o.OpKind == EditorOpKind.Create)} new, " +
                             $"{ops.Count(o => o.OpKind == EditorOpKind.Patch)} changed, {ops.Count(o => o.OpKind == EditorOpKind.Remove)} removed" +
-                            (hold != 0 ? $", holding {hold}" : string.Empty) + (release != 0 ? $", put down {release}" : string.Empty) +
-                            (setMain ? $", craft root {oldMain}->{focus}" : string.Empty) + $" ({watch.ElapsedMilliseconds} ms)");
+                            (hold != 0 ? $", holding {hold}" : string.Empty) + (releases.Count > 0 ? $", put down {string.Join(",", releases.Select(r => r.ToString()).ToArray())}" : string.Empty) +
+                            (setMain ? $", craft root {oldMain}->{focus}" : string.Empty) + $" ({watch.ElapsedMilliseconds} ms)" +
+                            (ops.Any(o => o.OpKind == EditorOpKind.Remove) ? " removed: " + string.Join(",", ops.Where(o => o.OpKind == EditorOpKind.Remove).Select(o => o.Id.ToString()).ToArray()) : string.Empty));
         }
 
         private bool IsMainFocus() =>
@@ -676,13 +735,16 @@ namespace LmpClient.Systems.Coop
                 foreach (var p in Part.allParts.ToArray())
                     if (p != null && p.parent == null && p != CoopEditorParts.RootPart && (e.ship == null || !e.ship.Contains(p)))
                         UnityEngine.Object.DestroyImmediate(p.gameObject);
+                // A part picked from the parts list before the build arrived was among them: let go of it.
+                if (CoopEditorParts.SelectedPart == null) CoopEditorParts.SelectedPart = null;
                 _ghosts.Clear();
 
-                var roots = Shared.Roots();
-                var focus = Shared.Parts.ContainsKey(Shared.MainRoot) ? Shared.RootOf(Shared.MainRoot) : roots.OrderByDescending(r => Shared.Tree(r).Count).First();
-                BuildShip(focus, freshHistory: true);
+                var doc = View();
+                var roots = doc.Roots();
+                var focus = doc.Parts.ContainsKey(doc.MainRoot) ? doc.RootOf(doc.MainRoot) : roots.OrderByDescending(r => doc.Tree(r).Count).First();
+                BuildShip(doc, focus, freshHistory: true);
                 foreach (var r in roots)
-                    if (r != focus) BuildLoose(r);
+                    if (r != focus) BuildLoose(doc, r);
                 ApplyShipName();
             }
             finally
@@ -696,6 +758,7 @@ namespace LmpClient.Systems.Coop
         private void Reconcile()
         {
             var watch = Stopwatch.StartNew();
+            var doc = View();
             var dirty = _dirty.ToArray();
             _dirty.Clear();
 
@@ -704,6 +767,11 @@ namespace LmpClient.Systems.Coop
             var selected = CoopEditorParts.SelectedPart;
             var heldRoot = selected != null && (e.ship == null || !e.ship.Contains(selected)) ? selected : null;
             var movingShip = selected != null && selected == shipRoot;
+            // What this game holds right now is its own until it puts it down; a hold the server still lists for
+            // us on anything else is stale (its release is on the way) and doesn't protect it.
+            var heldIds = new HashSet<uint>();
+            if (heldRoot != null)
+                foreach (var p in CoopEditorParts.Subtree(heldRoot)) heldIds.Add(p.persistentId);
 
             // Where each part is here.
             var localRootOf = new Dictionary<uint, Part>();
@@ -721,6 +789,24 @@ namespace LmpClient.Systems.Coop
                 if (p != null && p.parent == null && p != heldRoot && p != shipRoot && (e.ship == null || !e.ship.Contains(p)) && (p.frozen || IsGhostRoot(p)))
                     Index(p);
 
+            // A change that hangs under the part in hand (someone attached to it just before we picked it up) waits:
+            // the part in hand is ours until we put it down, then its tree is rebuilt with the change.
+            foreach (var id in dirty)
+            {
+                if (heldIds.Count == 0 || !doc.Parts.ContainsKey(id)) continue;
+                for (var a = id; a != 0; a = doc.ParentOf(a))
+                    if (heldIds.Contains(a))
+                    {
+                        _deferred.Add(id);
+                        break;
+                    }
+            }
+            if (_deferred.Count > 0)
+            {
+                dirty = dirty.Where(id => !_deferred.Contains(id)).ToArray();
+                LunaLog.Log($"[Coop] Editor: {_deferred.Count} changes under the part in hand wait until it is put down");
+            }
+
             // Close over trees: a rebuilt shared tree replaces every local tree holding one of its parts, and the reverse.
             var docRoots = new HashSet<uint>();
             var localRoots = new HashSet<Part>();
@@ -730,11 +816,11 @@ namespace LmpClient.Systems.Coop
             {
                 var id = queue.Dequeue();
                 if (!seen.Add(id)) continue;
-                if (Shared.Parts.ContainsKey(id) && Shared.HolderOf(id) != Me)
+                if (doc.Parts.ContainsKey(id) && !heldIds.Contains(id))
                 {
-                    var r = Shared.RootOf(id);
+                    var r = doc.RootOf(id);
                     if (docRoots.Add(r))
-                        foreach (var t in Shared.Tree(r)) queue.Enqueue(t);
+                        foreach (var t in doc.Tree(r)) queue.Enqueue(t);
                 }
                 if (localRootOf.TryGetValue(id, out var lr) && localRoots.Add(lr))
                     foreach (var p in localTrees[lr]) queue.Enqueue(p.persistentId);
@@ -747,32 +833,38 @@ namespace LmpClient.Systems.Coop
                 // We are carrying the whole ship: we own it until we put it down.
                 localRoots.Remove(shipRoot);
                 shipAffected = false;
-                foreach (var id in Shared.Tree(Shared.RootOf(shipRoot.persistentId))) docRoots.Remove(id);
+                foreach (var id in doc.Tree(doc.RootOf(shipRoot.persistentId))) docRoots.Remove(id);
             }
 
             // Which shared tree is the ship now.
             var newFocus = _focusRoot;
+            if (shipRoot == null && _focusRoot == 0 && selected == null && doc.Parts.ContainsKey(doc.MainRoot))
+            {
+                // Nothing on this game's stand: the craft that just arrived becomes what it works on.
+                var main = doc.RootOf(doc.MainRoot);
+                if (docRoots.Contains(main) && doc.HolderOf(main) == null) _focusRoot = main;
+            }
             if (shipAffected || (shipRoot == null && _focusRoot != 0))
             {
-                if (Shared.Parts.ContainsKey(_focusRoot)) newFocus = Shared.RootOf(_focusRoot);
+                if (doc.Parts.ContainsKey(_focusRoot)) newFocus = doc.RootOf(_focusRoot);
                 else
                 {
                     // Our root is gone: follow most of our old parts, else the craft.
                     newFocus = 0;
                     if (shipRoot != null)
                     {
-                        var votes = localTrees[shipRoot].Where(p => Shared.Parts.ContainsKey(p.persistentId))
-                            .GroupBy(p => Shared.RootOf(p.persistentId)).OrderByDescending(g => g.Count()).FirstOrDefault();
+                        var votes = localTrees[shipRoot].Where(p => doc.Parts.ContainsKey(p.persistentId))
+                            .GroupBy(p => doc.RootOf(p.persistentId)).OrderByDescending(g => g.Count()).FirstOrDefault();
                         if (votes != null) newFocus = votes.Key;
                     }
-                    if (newFocus == 0 && Shared.Parts.ContainsKey(Shared.MainRoot)) newFocus = Shared.RootOf(Shared.MainRoot);
+                    if (newFocus == 0 && doc.Parts.ContainsKey(doc.MainRoot)) newFocus = doc.RootOf(doc.MainRoot);
                 }
-                if (newFocus != 0 && Shared.HolderOf(newFocus) == Me) newFocus = 0;
+                if (newFocus != 0 && heldIds.Contains(newFocus)) newFocus = 0;
                 if (newFocus != 0 && !docRoots.Contains(newFocus))
                 {
                     // It must not exist anywhere else here: drop the local trees holding its parts too.
                     docRoots.Add(newFocus);
-                    foreach (var id in Shared.Tree(newFocus))
+                    foreach (var id in doc.Tree(newFocus))
                         if (localRootOf.TryGetValue(id, out var lr)) localRoots.Add(lr);
                 }
                 shipAffected = true;
@@ -796,7 +888,7 @@ namespace LmpClient.Systems.Coop
                 if (shipAffected)
                 {
                     foreach (var key in _ghosts.Where(kv => kv.Value.IsShip).Select(kv => kv.Key).ToArray()) _ghosts.Remove(key);
-                    if (newFocus != 0) BuildShip(newFocus, freshHistory: false);
+                    if (newFocus != 0) BuildShip(doc, newFocus, freshHistory: false);
                     else if (shipRoot != null)
                     {
                         CoopEditorParts.ClearShip();
@@ -806,7 +898,7 @@ namespace LmpClient.Systems.Coop
 
                 // 3. Everything else.
                 foreach (var r in docRoots)
-                    if (r != newFocus || !shipAffected) BuildLoose(r);
+                    if (r != newFocus || !shipAffected) BuildLoose(doc, r);
                 ApplyShipName();
             }
             finally
@@ -818,22 +910,31 @@ namespace LmpClient.Systems.Coop
             AfterRebuild(watch);
         }
 
+        /// <summary>The shared build with our commits the server hasn't answered yet laid over it.</summary>
+        private EditorDoc View()
+        {
+            if (_unconfirmed.Count == 0) return Shared;
+            var view = Shared.Fork();
+            foreach (var c in _unconfirmed) view.ApplyUnchecked(c, Me);
+            return view;
+        }
+
         private void Forget(uint id)
         {
             _known.Remove(id);
             _scope.Remove(id);
         }
 
-        private void BuildShip(uint root, bool freshHistory)
+        private void BuildShip(EditorDoc doc, uint root, bool freshHistory)
         {
-            var ids = Shared.Tree(root);
-            CoopEditorParts.LoadAsShip(CoopEditorParts.Craft(Shared, root, Shared.ShipName), freshHistory);
+            var ids = doc.Tree(root);
+            CoopEditorParts.LoadAsShip(CoopEditorParts.Craft(doc, root, doc.ShipName), freshHistory);
             var ship = EditorLogic.fetch.ship;
             if (ship != null) CoopEditorParts.KeepIds(ship.parts, ids);
             _focusRoot = root;
             if (ship != null)
                 foreach (var p in ship.parts) Remember(p, Scope.Focus);
-            var holder = Shared.HolderOf(root);
+            var holder = doc.HolderOf(root);
             if (holder != null && holder != Me && CoopEditorParts.RootPart != null)
             {
                 foreach (var p in CoopEditorParts.Subtree(CoopEditorParts.RootPart)) Forget(p.persistentId);
@@ -842,11 +943,11 @@ namespace LmpClient.Systems.Coop
             }
         }
 
-        private void BuildLoose(uint root)
+        private void BuildLoose(EditorDoc doc, uint root)
         {
-            if (!Shared.Parts.ContainsKey(root)) return;
-            var ids = Shared.Tree(root);
-            var part = CoopEditorParts.SpawnLoose(CoopEditorParts.Craft(Shared, root, Shared.ShipName));
+            if (!doc.Parts.ContainsKey(root)) return;
+            var ids = doc.Tree(root);
+            var part = CoopEditorParts.SpawnLoose(CoopEditorParts.Craft(doc, root, doc.ShipName));
             if (part == null)
             {
                 LunaLog.LogError($"[Coop] Editor: could not build assembly {root}");
@@ -854,7 +955,7 @@ namespace LmpClient.Systems.Coop
             }
             var parts = CoopEditorParts.Subtree(part);
             CoopEditorParts.KeepIds(OrderLike(parts, ids), ids);
-            var holder = Shared.HolderOf(root);
+            var holder = doc.HolderOf(root);
             if (holder != null && holder != Me)
             {
                 _ghosts[root] = new Ghost { Root = part, Holder = holder };
@@ -898,16 +999,23 @@ namespace LmpClient.Systems.Coop
 
         private void Rebase()
         {
+            // Parts settle their module state over the first frames: take that in as the base, so it isn't sent back.
+            // How parts hang together is never taken in: a part the player attached meanwhile must still go out.
             var local = ScanLocal();
             foreach (var id in _rebase)
-                if (local.TryGetValue(id, out var lp))
+                if (local.TryGetValue(id, out var lp) && _known.TryGetValue(id, out var built))
                 {
-                    _known[id] = CoopEditorParts.Record(lp.Part);
+                    var drift = EditorRecord.MakePatch(built, CoopEditorParts.Record(lp.Part), key => !IsTopology(key));
+                    if (drift != null) _known[id] = EditorRecord.ApplyPatch(built, drift);
                     _scope[id] = lp.Scope;
                 }
             _rebase.Clear();
-            _changed = false;
         }
+
+        private static bool IsTopology(string key) =>
+            key.StartsWith("link:", StringComparison.Ordinal) || key.StartsWith("sym:", StringComparison.Ordinal) ||
+            key.StartsWith("attN:", StringComparison.Ordinal) || key.StartsWith("srfN", StringComparison.Ordinal) ||
+            key == "part" || key == "attm";
 
         private void ApplyShipName()
         {
@@ -1050,9 +1158,10 @@ namespace LmpClient.Systems.Coop
                     }
                 if (CoopEditorParts.RootPart != null)
                     foreach (var p in CoopEditorParts.Subtree(CoopEditorParts.RootPart)) Forget(p.persistentId);
-                BuildShip(root, freshHistory: true);
-                if (oldFocus != 0 && Shared.Parts.ContainsKey(oldFocus))
-                    BuildLoose(Shared.RootOf(oldFocus));
+                var doc = View();
+                BuildShip(doc, root, freshHistory: true);
+                if (oldFocus != 0 && doc.Parts.ContainsKey(oldFocus))
+                    BuildLoose(doc, doc.RootOf(oldFocus));
             }
             finally
             {
