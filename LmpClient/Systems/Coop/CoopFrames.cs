@@ -78,6 +78,34 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
+        /// Re-expresses every part's orgPos/orgRot relative to the vessel's current root, the way KSP's own
+        /// Part.UpdateOrgPosAndRot leaves them after a vessel is rebuilt. A stage that just separated in another game
+        /// can arrive with the layout of the whole rocket, so its root sits metres from the origin; KSP places packed
+        /// vessels at position + rotation * orgPos and would draw the whole stage shifted by that much.
+        /// Returns the root's old offset in metres when something changed, otherwise 0.
+        /// </summary>
+        public static float NormalizeLayout(Vessel vessel)
+        {
+            var root = vessel.rootPart;
+            if (root == null) return 0;
+            var rootPos = root.orgPos;
+            var rootRot = root.orgRot;
+            if (rootPos.sqrMagnitude < 1e-8f && Mathf.Abs(Quaternion.Dot(rootRot, Quaternion.identity)) > 0.999999f)
+                return 0;
+            var inv = Quaternion.Inverse(rootRot);
+            for (var i = 0; i < vessel.parts.Count; i++)
+            {
+                var part = vessel.parts[i];
+                if (part == null) continue;
+                part.orgPos = inv * (part.orgPos - rootPos);
+                part.orgRot = inv * part.orgRot;
+            }
+            root.orgPos = Vector3.zero;
+            root.orgRot = Quaternion.identity;
+            return Mathf.Max(rootPos.magnitude, 1e-3f);
+        }
+
+        /// <summary>
         /// Places a packed (on rails) vessel: sets its orbit from the body-fixed state so KSP's own rails propagation
         /// and the eventual unpacking continue from it, then lays out the parts.
         /// </summary>
@@ -93,6 +121,8 @@ namespace LmpClient.Systems.Coop
 
             if (vessel.orbitDriver != null && vessel.mainBody == body)
             {
+                // The orbit driver subtracts the CoM offset using the vessel's current rotation: turn it first.
+                vessel.SetRotation(worldRot, false);
                 var ut = Planetarium.GetUniversalTime();
                 vessel.orbitDriver.orbit.UpdateFromStateVectors((comPos - body.position).xzy, inertialVel.xzy, body, ut);
                 vessel.orbitDriver.updateFromParameters();
@@ -102,6 +132,19 @@ namespace LmpClient.Systems.Coop
                 vessel.SetPosition(comPos - comOffset);
             }
             Apply(vessel, body, s, false);
+        }
+
+        /// <summary>
+        /// The pose to give a vessel's rigidbodies inside a physics step so that the step's own simulation carries it
+        /// to <paramref name="pose"/>. The game clock and the planets have already moved on to the end of the step;
+        /// what is left is the rigidbodies' own motion, which is the surface velocity minus Krakensbane's frame
+        /// velocity (above 5 m/s KSP keeps the active vessel nearly still and moves the world instead).
+        /// </summary>
+        public static Snapshot BeforePhysicsStep(CelestialBody body, Snapshot pose, double dt)
+        {
+            var back = SnapshotBuffer.Extrapolate(pose, -dt);
+            back.Pos = back.Pos + FromD(WorldToBodyDir(body, Krakensbane.GetFrameVelocity())) * dt;
+            return back;
         }
 
         /// <summary>

@@ -10,8 +10,8 @@ can be handed back and forth mid-flight.
 |---|---|---|
 | Time | Each player in their own "subspace" | One shared clock; warping is a request everyone follows |
 | Other player's ship | Position updates, visible jumps | Smooth replay at 25 Hz, predicted to the present (centimetre-level at 100–250 ms ping) |
-| Engines, throttle, SAS | Mostly invisible | Engine flames, throttle, SAS/RCS, stage and stick shown live |
-| Flying together | Spectate only | **Take control** / **Release control** mid-flight, no visible jump |
+| Engines, throttle, SAS | Mostly invisible | Engine flames, throttle, SAS/RCS and staging shown live on the copilot's own gauges |
+| Flying together | Spectate only | **Take control** / **Hand controls to copilot** mid-flight, no visible jump; **Join** another player's ship |
 | Different ships | Yes | Yes: each player simulates the vessel they control and replays the other's (e.g. one flies the booster back while the other flies the upper stage) |
 
 There is a single simulator per vessel: whoever holds the controls runs its physics, and everyone else replays it.
@@ -45,21 +45,25 @@ Port forwarding and playit.gg work exactly as with LMP (UDP, default port 8800).
 ## Playing
 
 The **LunaCoop** window opens by itself once you join a co-op server. It sits at the top right; drag it anywhere.
+The **-** button folds it down to the essentials, and the **Co-op** button in LMP's status window shows or hides it.
 
-- **Shared time** shows the shared clock and who is warping. Any player can warp, and everyone follows. Warp is held
-  at 1x while any player's ship is under thrust or in atmosphere, and the window says why. **Stop warp** stops it
-  for everyone.
-- **Flying together:** one player launches. The other goes to the Tracking Station (or switches vessel in flight)
-  and picks that ship. The ship then shows "<name> is flying - you are copilot", with the pilot's throttle, SAS mode,
-  RCS, stick and lit engines.
-  - **Take control** asks the pilot for the controls. The handover is instant, and the ship keeps flying with no jump.
-  - **Release control to copilot** hands the controls to whoever is watching.
+- **Shared time** (top line) shows the shared clock and who is warping. Any player can warp, and everyone follows.
+  Warp is held at 1x while any player's ship is under thrust or in atmosphere, and the window says why.
+  **Stop warp** stops it for everyone.
+- **Who is flying:** in flight, a coloured banner under the ship's name says who has the controls: green
+  "You are flying", blue "Anita is flying" when you are copilot.
+  - As copilot you see the pilot's ship exactly as they fly it, and their throttle, SAS, RCS, staging and engine
+    flames show on your own KSP gauges.
+  - **Take control** takes over. The handover is instant, and the ship keeps flying with no jump.
+  - **Hand controls to copilot** gives them back to whoever is watching.
+- **Crew** lists everyone: what they are doing, which ship they fly and how far away it is. **Join** switches you to
+  that ship as copilot.
 - **Different ships:** after staging, the copilot can switch to the separated stage and press **Take control**.
   From then on each game flies its own vessel and shows the other one live.
 - **Launch site:** you see the other player's rocket or kerbal at the pad (LMP hid them inside its safety bubble).
   You can't launch onto a pad their vessel occupies; you get a message instead.
-- **Link** shows your ping. The details show how far behind each replayed ship is drawn and how it is predicted
-  forward.
+- **Link** (bottom line) shows your ping and how much smoothing is applied; **more** shows how far behind each
+  replayed ship is drawn and how it is projected to the present.
 
 ## How it works (short)
 
@@ -77,7 +81,7 @@ The **LunaCoop** window opens by itself once you join a co-op server. It sits at
 | Network | Replica error (mean / p99) | Handover step | Smoothness vs local physics (p95 accel) |
 |---|---|---|---|
 | none | 3–4 cm / 15–30 cm | 1–2 cm | — |
-| 60–100 ms one-way, 1% loss | 1 cm / 3–15 cm | 1–4 cm | 14 vs 11 m/s² |
+| 60–100 ms one-way, 1% loss | 1–5 cm / 15–60 cm | 0–1 cm | 14 vs 11 m/s² |
 | 150–250 ms, 3% loss | 1–5 cm / 10–50 cm | 1–4 cm | 19 vs 12 m/s² |
 
 Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100 ms, 1% loss:
@@ -85,19 +89,20 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
 | Case | Replica error (mean / p99) | Handover step |
 |---|---|---|
 | Upper stage while the other player flies the separated booster | 1–2 cm / 10–35 cm | — |
+| Stage dropped by the other player (shown the moment it separates) | 2–5 cm / 10–15 cm | — |
 | Tumbling, breaking booster flown by the copilot | 15–40 cm / 3–7 m | 10–40 cm |
 | Kerbal on EVA: walking, ladder, pushed around | 0–1 cm / 3–8 cm | 1–8 cm |
 | Kerbal on EVA falling off the pad and ragdolling | 8 cm / 1.6 m | 2–6 cm |
 
 ## Known limits
 
-- A stage that has just separated can be drawn a few metres off for its first half second, then slides into place.
 - A ragdolling kerbal or a breaking-up booster bounces unpredictably, so its replica can be 1–2 m off for a moment
-  at each impact.
+  at each impact. Anything flung suddenly (a kerbal kicked to 27 m/s by a physics glitch) shows up to ~0.5 s late
+  on the other game until the stream catches up.
 - Vessels far apart (outside the 2.5 km physics range) use LMP's normal sync.
 - Two players can't use the same launch site at once. If the other player's vessel is on the pad, your launch is
   refused with a message until it has left. Leftovers nobody controls get KSP's usual "launch site not clear,
-  recover?" prompt.
+  recover?" prompt, and so does debris nobody is flying.
 - Both players must run the same LunaCoop build.
 
 ## Server notes

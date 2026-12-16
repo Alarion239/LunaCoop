@@ -75,7 +75,11 @@ namespace LmpClient.Systems.Coop
                 if (p.Body != body) continue;
                 if (alt > p.Altitude + ClearHeight) continue;
                 if (Vector3d.Distance(pos, p.Body.GetWorldSurfacePosition(p.Latitude, p.Longitude, 0)) >= ClearRadius) continue;
-                var owner = LockSystem.LockQuery.GetControlLockOwner(id) ?? LockSystem.LockQuery.GetUpdateLockOwner(id);
+                // Debris only belongs to someone while they actually fly it. Wreckage left on the pad (its update lock
+                // stays with whoever's game made it) is a leftover, and KSP offers to recover it as usual.
+                var owner = LockSystem.LockQuery.GetControlLockOwner(id);
+                if (owner == null && type != VesselType.Debris)
+                    owner = LockSystem.LockQuery.GetUpdateLockOwner(id);
                 result.Add(new SiteVessel { Id = id, Name = name, Owner = owner });
                 return;
             }

@@ -266,8 +266,18 @@ namespace LmpClient.Systems.Coop
             if (!continuing && h != null && h.HasSnapshot && v.loaded && !v.packed && h.BodyIndex >= 0 && h.BodyIndex < FlightGlobals.Bodies.Count)
             {
                 var now = Planetarium.GetUniversalTime();
+                var body = FlightGlobals.Bodies[h.BodyIndex];
                 var pose = SnapshotBuffer.Extrapolate(h.Snapshot, Math.Max(0, Math.Min(1.0, now - h.Snapshot.Ut)));
-                CoopFrames.Apply(v, FlightGlobals.Bodies[h.BodyIndex], pose, true);
+                CoopFrames.Apply(v, body, CoopFrames.BeforePhysicsStep(body, pose, TimeWarp.fixedDeltaTime), true);
+            }
+
+            if (continuing && v.loaded && !v.packed && replica.BodyIndex >= 0 && replica.BodyIndex < FlightGlobals.Bodies.Count &&
+                CoopReplicaSystem.Singleton.TryGetPresentPose(replica, out var atNow, out _))
+            {
+                // The replay may or may not have placed the vessel yet in this physics step: place it once more exactly
+                // as the replay does each step and fly on from there.
+                var body = FlightGlobals.Bodies[replica.BodyIndex];
+                CoopFrames.Apply(v, body, CoopFrames.BeforePhysicsStep(body, atNow, TimeWarp.fixedDeltaTime), true);
             }
 
             var throttle = h?.Throttle ?? CoopReplicaSystem.Singleton.GetReplica(v.id)?.Cockpit?.MainThrottle ?? 0f;

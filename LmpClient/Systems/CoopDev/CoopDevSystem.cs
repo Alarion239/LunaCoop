@@ -293,6 +293,14 @@ namespace LmpClient.Systems.CoopDev
                 case "stopwarp":
                     TimeWarp.SetRate(0, false);
                     return "requested stop";
+                case "join":
+                    {
+                        // What the co-op window's Join button does: hop onto the ship a player flies.
+                        var l = LockSystem.LockQuery.GetAllControlLocks(arg).FirstOrDefault();
+                        if (l == null) return arg + " flies nothing";
+                        Windows.Coop.CoopWindow.Join(l.VesselId);
+                        return "joining " + arg;
+                    }
                 case "switch":
                     {
                         var target = FlightGlobals.Vessels.Find(v => v.vesselName.IndexOf(arg, StringComparison.OrdinalIgnoreCase) >= 0 || v.id.ToString().StartsWith(arg));
@@ -344,6 +352,7 @@ namespace LmpClient.Systems.CoopDev
                     sb.AppendLine($"sharedTarget={WarpSystem.Singleton.CurrentSubspaceTime.ToString("F3", inv)} subspace={WarpSystem.Singleton.CurrentSubspace}");
                     sb.AppendLine($"limits=rails:{WarpSystem.Singleton.Shared.LocalMaxRails} physics:{WarpSystem.Singleton.Shared.LocalMaxPhysics} reason:{WarpSystem.Singleton.Shared.LocalLimitReason}");
                     sb.AppendLine($"spectating={VesselCommon.IsSpectating}");
+                    sb.AppendLine($"window=shown:{Windows.Coop.CoopWindow.Singleton.Display} role:{Windows.Coop.CoopWindow.CurrentRole} banner:{Windows.Coop.CoopWindow.BannerText}");
                 }
             }
 

@@ -37,6 +37,8 @@ namespace LmpClient.Systems.VesselDecoupleSys
                     VesselDecoupleSystem.Singleton.ManuallyDecouplingVesselId = protoPart.partRef.vessel.id;
                     VesselDecoupleSystem.Singleton.IgnoreEvents = true;
 
+                    // A co-op replica: separate from exactly where the other game had it, not from the last physics step.
+                    Coop.CoopReplicaSystem.Singleton.PlaceNow(protoPart.partRef.vessel);
                     protoPart.partRef.decouple(BreakForce);
                     protoPart.partRef.vessel.id = NewVesselId;
 

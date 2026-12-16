@@ -61,6 +61,10 @@ namespace LmpClient.Windows.Status
                 AdminWindow.Singleton.Display = GUILayout.Toggle(AdminWindow.Singleton.Display, AdminIcon, ToggleButtonStyle);
             }
 
+            if (SharedWarpController.Active)
+                Coop.CoopWindow.Singleton.Display = GUILayout.Toggle(Coop.CoopWindow.Singleton.Display,
+                    new GUIContent("Co-op", "Show or hide the LunaCoop window"), ToggleButtonStyle);
+
             GUILayout.EndHorizontal();
         }
 
@@ -143,8 +147,6 @@ namespace LmpClient.Windows.Status
         {
             GUILayout.BeginVertical();
             GUILayout.BeginHorizontal();
-            if (LmpClient.Systems.Warp.SharedWarpController.Active)
-                LmpClient.Windows.Coop.CoopWindow.Singleton.Display = GUILayout.Toggle(LmpClient.Windows.Coop.CoopWindow.Singleton.Display, "Co-op", ToggleButtonStyle);
             DebugWindow.Singleton.Display = GUILayout.Toggle(DebugWindow.Singleton.Display, StatusTexts.DebugBtnTxt, ToggleButtonStyle);
             SystemsWindow.Singleton.Display = GUILayout.Toggle(SystemsWindow.Singleton.Display, StatusTexts.SystemsBtnTxt, ToggleButtonStyle);
             VesselsWindow.Singleton.Display = GUILayout.Toggle(VesselsWindow.Singleton.Display, StatusTexts.VesselsBtnTxt, ToggleButtonStyle);

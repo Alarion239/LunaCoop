@@ -132,6 +132,26 @@ namespace LmpClient.Systems.Coop
 
         public Replica GetReplica(Guid vesselId) => Replicas.TryGetValue(vesselId, out var r) ? r : null;
 
+        /// <summary>
+        /// Puts a replica's parts, transforms and rigidbodies, exactly where the stream says they are at the current
+        /// game time. Call it right before replaying a structural change (decouple, undock) on the replica: between
+        /// our end-of-frame placements the rigidbodies sit wherever the last physics step moved them, and the new
+        /// vessel would start from there and keep the error until its own stream takes over.
+        /// </summary>
+        public void PlaceNow(Vessel vessel)
+        {
+            if (vessel == null || !vessel.loaded || vessel.packed) return;
+            var r = GetReplica(vessel.id);
+            if (r == null || !r.Driving || r.FlyByWireVessel != vessel) return;
+            if (!TryGetPresentPose(r, out var pose, out _)) return;
+            ApplyBlend(r, ref pose);
+            var body = FlightGlobals.Bodies[r.BodyIndex];
+            var before = CoopFrames.Capture(vessel, pose.Ut);
+            CoopFrames.NormalizeLayout(vessel);
+            CoopFrames.Apply(vessel, body, pose, true);
+            LunaLog.Log($"[Coop] Placed {vessel.vesselName} on the stream before a structural change (was {(before.Pos - pose.Pos).Length:F2} m off, speed {pose.Vel.Length:F0} m/s)");
+        }
+
         #endregion
 
         #region Network thread
@@ -316,6 +336,9 @@ namespace LmpClient.Systems.Coop
                     Smooth(r, ref pose);
                     ApplyBlend(r, ref pose);
                     var body = FlightGlobals.Bodies[r.BodyIndex];
+                    var stale = CoopFrames.NormalizeLayout(vessel);
+                    if (stale > 0)
+                        LunaLog.Log($"[Coop] Re-based the part layout of {vessel.vesselName} on its root (root was {stale:F2} m off, packed={vessel.packed})");
                     if (vessel.packed)
                     {
                         CoopFrames.ApplyPacked(vessel, body, pose);
@@ -327,7 +350,16 @@ namespace LmpClient.Systems.Coop
                         }
                         continue;
                     }
-                    CoopFrames.Apply(vessel, body, pose, physics);
+                    if (physics)
+                    {
+                        // KSP advances the clock at the start of a physics step and simulates after all scripts ran:
+                        // place the rigidbodies so that this step's simulation carries them to the present.
+                        CoopFrames.Apply(vessel, body, CoopFrames.BeforePhysicsStep(body, pose, TimeWarp.fixedDeltaTime), true);
+                    }
+                    else
+                    {
+                        CoopFrames.Apply(vessel, body, pose, false);
+                    }
                     r.LastAppliedPos = pose.Pos;
                     if (physics) r.LastPhysicsDriveRealtime = Time.realtimeSinceStartup;
                 }
@@ -372,15 +404,27 @@ namespace LmpClient.Systems.Coop
         {
             r.BlendStartRealtime = -1f;
             if (vessel.packed || vessel.mainBody.flightGlobalsIndex != r.BodyIndex) return;
-            if (!TryGetPresentPose(r, out var target, out _)) return;
+            if (!TryGetPresentPose(r, out var target, out var kind)) return;
             var current = CoopFrames.Capture(vessel, target.Ut);
-            // Inside a physics step the rigidbodies still hold the previous step's state (the game clock has already
-            // advanced): move it to the current time before measuring the gap.
+            // Inside a physics step the rigidbodies have yet to make this step's own motion (the game clock and the
+            // planets have already moved on; see CoopFrames.BeforePhysicsStep): add it before measuring the gap.
             if (Time.inFixedTimeStep)
-                current = SnapshotBuffer.Extrapolate(current, TimeWarp.fixedDeltaTime);
+            {
+                var dt = TimeWarp.fixedDeltaTime;
+                current = SnapshotBuffer.Extrapolate(current, dt);
+                current.Pos = current.Pos - CoopFrames.FromD(CoopFrames.WorldToBodyDir(vessel.mainBody, Krakensbane.GetFrameVelocity())) * dt;
+            }
             var offset = current.Pos - target.Pos;
-            if (offset.Length > 30) return;
-            LunaLog.Log($"[Coop] Blending {vessel.vesselName} into the stream over {BlendTime}s (gap {offset.Length:F2} m)");
+            var newest = r.Buffer.Newest;
+            var detail = $"gap {offset.Length:F2} m, speed {current.Vel.Length:F0} m/s, {kind} from {r.Buffer.Count} samples " +
+                         $"(oldest {target.Ut - r.Buffer.Oldest.Ut:F3}s ago, newest {target.Ut - newest.Ut:F3}s ago), " +
+                         $"stream speed {newest.Vel.Length:F0} m/s, fixed={Time.inFixedTimeStep}";
+            if (offset.Length > 30)
+            {
+                LunaLog.Log($"[Coop] Placing {vessel.vesselName} straight on the stream ({detail})");
+                return;
+            }
+            LunaLog.Log($"[Coop] Blending {vessel.vesselName} into the stream over {BlendTime}s ({detail})");
             r.BlendPos = offset;
             r.BlendRot = (current.Rot * target.Rot.Conjugate).Normalized;
             r.BlendStartRealtime = Time.realtimeSinceStartup;

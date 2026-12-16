@@ -36,6 +36,28 @@ namespace LmpCommonTest.Coop
             Assert.AreEqual(190.0, s.Pos.X, 1e-9);
         }
 
+        [TestMethod]
+        public void PredictForANewStreamWithALargeDelayLandsAtNow()
+        {
+            // A stage that just separated: one or two samples, and a delay estimate that puts the playback point
+            // well before the first sample (the separation frame was a hitch). The prediction must still land where
+            // the stage is now, not ahead of it.
+            var v = new Vec3d(240, 0, 0);
+            for (var n = 1; n <= 3; n++)
+            {
+                foreach (var delay in new[] { 0.15, 0.3, 0.52, 0.8 })
+                {
+                    var b = new SnapshotBuffer();
+                    var now = 10.0;
+                    var first = now - 0.179;
+                    for (var i = 0; i < n; i++)
+                        b.Add(Linear(first + i * 0.04, Vec3d.Zero, v));
+                    Assert.IsTrue(b.TryPredict(now - delay, now, SnapshotBuffer.DefaultPredictionWindow, out var p, out _));
+                    Assert.AreEqual(v.X * now, p.Pos.X, 0.5, $"samples={n} delay={delay}");
+                }
+            }
+        }
+
         private static Snapshot Accel(double ut, Vec3d a, Vec3d v0)
         {
             return new Snapshot { Ut = ut, Pos = v0 * ut + a * (0.5 * ut * ut), Vel = v0 + a * ut, Rot = Quatd.Identity };

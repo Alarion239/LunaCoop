@@ -179,7 +179,9 @@ namespace LmpCommon.Coop
             // Predict from the playback point, or from the newest sample if the stream has paused (e.g. while the
             // controls change hands): either way using the motion of the path, not one sample's reported velocity.
             var newest = Newest;
-            var anchor = Math.Min(sampleUt, newest.Ut);
+            // Never anchor before the first sample (a new stream with a large delay estimate, e.g. a stage that just
+            // separated): extrapolating back and then forward again would double-count any clamping.
+            var anchor = Math.Max(_items[0].Ut, Math.Min(sampleUt, newest.Ut));
             var w = Math.Min(window, (anchor - _items[0].Ut) / 2);
             if (sampleUt > newest.Ut)
                 kind = sampleUt - newest.Ut <= MaxExtrapolation ? SampleKind.Extrapolated : SampleKind.Held;
@@ -188,8 +190,8 @@ namespace LmpCommon.Coop
 
             if (_items.Count < 3 || w < 0.02)
             {
-                TrySample(Math.Max(sampleUt, _items[0].Ut) > newest.Ut ? newest.Ut : sampleUt, out var s, out _);
-                pose = Extrapolate(s, Math.Max(0, Math.Min(MaxProjection, now - Math.Min(sampleUt, newest.Ut))));
+                TrySample(anchor, out var s, out _);
+                pose = Extrapolate(s, Math.Max(0, Math.Min(MaxProjection, now - anchor)));
                 pose.Ut = now;
                 return true;
             }

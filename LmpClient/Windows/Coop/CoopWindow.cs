@@ -1,45 +1,82 @@
 using LmpClient.Base;
 using LmpClient.Network;
 using LmpClient.Systems.Coop;
+using LmpClient.Systems.Lock;
 using LmpClient.Systems.SettingsSys;
 using LmpClient.Systems.Status;
+using LmpClient.Systems.VesselSwitcherSys;
 using LmpClient.Systems.Warp;
-using LmpClient.VesselUtilities;
-using LmpCommon.Coop;
 using LmpCommon.Enums;
 using System;
-using System.Globalization;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 
 namespace LmpClient.Windows.Coop
 {
     /// <summary>
-    /// LunaCoop window: shared time, who flies the current ship, take/release control, the pilot's cockpit, players
-    /// and link quality. Shown automatically when the server runs in shared (co-op) mode.
+    /// LunaCoop window: shared time, who flies the current ship, take/hand over the controls, the crew (with a Join
+    /// button to hop onto another player's ship) and link quality. The pilot's throttle, SAS, staging and engines show
+    /// on the copilot's own KSP gauges, so the window stays small.
+    /// Shown automatically when the server runs in shared (co-op) mode; the "-" button folds it to the essentials.
     /// </summary>
     public class CoopWindow : Window<CoopWindow>
     {
-        private const float WindowWidth = 270;
+        private const float WindowWidth = 300;
         private const float WindowHeight = 60;
-        private const float RefreshInterval = 0.25f;
+        private const float RefreshInterval = 0.2f;
+
+        private static readonly Color Green = new Color(0.36f, 0.78f, 0.38f);
+        private static readonly Color Blue = new Color(0.30f, 0.55f, 0.90f);
+        private static readonly Color Amber = new Color(0.95f, 0.70f, 0.25f);
+        private static readonly Color Red = new Color(0.90f, 0.35f, 0.30f);
+        private static readonly Color Grey = new Color(0.55f, 0.57f, 0.60f);
+        private static readonly Color Dim = new Color(0.20f, 0.22f, 0.24f);
+        private static readonly Color Line = new Color(0.33f, 0.34f, 0.36f);
+        private static readonly Color Background = new Color(0.09f, 0.10f, 0.11f);
 
         private static bool _display = true;
+        private static bool _compact;
         private static bool _showNet;
         private static float _lastRefresh;
 
-        private static string _timeLine = string.Empty;
-        private static string _limitLine = string.Empty;
-        private static string _shipLine = string.Empty;
-        private static string _pilotLine = string.Empty;
-        private static string _cockpitLine = string.Empty;
-        private static string _playersText = string.Empty;
-        private static string _netLine = string.Empty;
-        private static string _netDetails = string.Empty;
-        private static bool _inFlight;
-        private static bool _iAmPilot;
-        private static bool _canTake;
+        #region State refreshed a few times a second (drawing only reads it)
+
+        public enum Role { None, Pilot, Copilot, Unflown }
+
+        private class CrewRow
+        {
+            public string Name;
+            public string Where;
+            public Color Dot;
+            public Guid JoinVessel;
+        }
+
+        private static string _timeText = string.Empty;
+        private static Color _timeColor = Green;
+        private static string _limitText = string.Empty;
         private static bool _warping;
+
+        private static bool _inFlight;
+        private static Role _role;
+        private static string _shipName = string.Empty;
+        private static string _stageText = string.Empty;
+        private static string _bannerText = string.Empty;
+        private static string _pilotName = string.Empty;
+        private static string _copilots = string.Empty;
+
+        private static readonly List<CrewRow> Crew = new List<CrewRow>();
+
+        private static string _netText = string.Empty;
+        private static Color _netColor = Green;
+        private static string _netDetails = string.Empty;
+
+        /// <summary>What the window shows about the active vessel (read by the test harness).</summary>
+        public static Role CurrentRole => _role;
+        public static string BannerText => _bannerText;
+
+        #endregion
 
         private static readonly StringBuilder Sb = new StringBuilder();
 
@@ -50,81 +87,166 @@ namespace LmpClient.Windows.Coop
             set => base.Display = _display = value;
         }
 
+        private static bool _autoOpened;
+
         protected override void NetworkEventHandler(ClientState data)
         {
-            // Open automatically once connected to a co-op server.
-            if (data == ClientState.Running && SharedWarpController.Active)
-                Display = true;
+            // Open once per connection (see Update): the server's co-op settings can arrive after "Running".
+            if (data < ClientState.Running) _autoOpened = false;
         }
 
         public override void Update()
         {
             base.Update();
+            if (!_autoOpened && SharedWarpController.Active && MainSystem.NetworkState >= ClientState.Running)
+            {
+                _autoOpened = true;
+                Display = true;
+            }
             if (!Display || Time.realtimeSinceStartup - _lastRefresh < RefreshInterval) return;
             _lastRefresh = Time.realtimeSinceStartup;
             Refresh();
         }
 
+        private static string Me => SettingsSystem.CurrentSettings.PlayerName;
+
+        private static string SpectatingMe => $"{StatusTexts.Spectating} {Me}";
+
         private static void Refresh()
         {
-            var inv = CultureInfo.InvariantCulture;
+            RefreshTime();
+            RefreshFlight();
+            RefreshCrew();
+            RefreshNet();
+        }
+
+        private static void RefreshTime()
+        {
             var shared = WarpSystem.Singleton.Shared;
             _warping = !shared.Level.IsNormal;
-            _timeLine = shared.StatusText;
-            _limitLine = string.Empty;
-            if (shared.LocalMaxRails < 7 && !string.IsNullOrEmpty(shared.LocalLimitReason))
-                _limitLine = $"Your warp limit: {shared.LocalLimitReason}";
+            _timeText = shared.StatusText;
+            _timeColor = !shared.ClockLoaded || _warping ? Amber : Green;
+            _limitText = shared.LocalMaxRails < 7 && !string.IsNullOrEmpty(shared.LocalLimitReason)
+                ? $"Your warp limit: {shared.LocalLimitReason}"
+                : string.Empty;
+        }
 
-            _inFlight = HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null;
-            _iAmPilot = _canTake = false;
-            _shipLine = _pilotLine = _cockpitLine = string.Empty;
-            if (_inFlight)
+        private static void RefreshFlight()
+        {
+            var v = FlightGlobals.ActiveVessel;
+            _inFlight = HighLogic.LoadedSceneIsFlight && v != null;
+            _role = Role.None;
+            if (!_inFlight) return;
+
+            _shipName = v.vesselName;
+            _stageText = v.isEVA ? "on EVA" : $"stage {Math.Max(0, v.currentStage)}";
+            _pilotName = CoopControlSystem.PilotOf(v);
+            _role = _pilotName == Me ? Role.Pilot : string.IsNullOrEmpty(_pilotName) ? Role.Unflown : Role.Copilot;
+
+            switch (_role)
             {
-                var v = FlightGlobals.ActiveVessel;
-                var pilot = CoopControlSystem.PilotOf(v);
-                var me = SettingsSystem.CurrentSettings.PlayerName;
-                _iAmPilot = pilot == me;
-                _canTake = !_iAmPilot;
-                _shipLine = v.vesselName;
-                _pilotLine = _iAmPilot ? "You are flying" : string.IsNullOrEmpty(pilot) ? "Nobody is flying" : $"{pilot} is flying - you are copilot";
-
-                var replica = CoopReplicaSystem.Singleton.GetReplica(v.id);
-                if (!_iAmPilot && replica?.Cockpit != null)
-                {
-                    var c = replica.Cockpit;
-                    var mode = c.Sas ? ((VesselAutopilot.AutopilotMode)c.SasMode).ToString() : "off";
-                    var lit = 0;
-                    foreach (var ignited in c.EngineIgnited) if (ignited) lit++;
-                    _cockpitLine = $"Throttle {Math.Round(c.MainThrottle * 100)}%   SAS {mode}   RCS {(c.Rcs ? "on" : "off")}\n" +
-                                   $"Stick P{c.Pitch.ToString("+0.00;-0.00", inv)} Y{c.Yaw.ToString("+0.00;-0.00", inv)} R{c.Roll.ToString("+0.00;-0.00", inv)}   Engines lit {lit}/{c.EngineIds.Count}";
-                }
+                case Role.Pilot:
+                    _copilots = string.Join(", ", StatusSystem.Singleton.PlayerStatusList
+                        .Where(kv => kv.Value != null && kv.Key != Me && kv.Value.StatusText == SpectatingMe)
+                        .Select(kv => kv.Key).OrderBy(n => n).ToArray());
+                    _bannerText = "You are flying";
+                    break;
+                case Role.Copilot:
+                    _bannerText = $"{_pilotName} is flying";
+                    break;
+                default:
+                    _bannerText = "Nobody is flying";
+                    break;
             }
+        }
 
-            Sb.Length = 0;
-            foreach (var kv in StatusSystem.Singleton.PlayerStatusList)
+        private static void RefreshCrew()
+        {
+            Crew.Clear();
+            var active = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            Crew.Add(new CrewRow { Name = $"{Me} (you)", Where = DescribeMe(active), Dot = _role == Role.Pilot ? Green : Blue });
+
+            foreach (var kv in StatusSystem.Singleton.PlayerStatusList.OrderBy(k => k.Key))
             {
                 var p = kv.Value;
-                if (p == null) continue;
-                var where = !string.IsNullOrEmpty(p.VesselText) ? p.VesselText : p.StatusText;
-                Sb.AppendLine($"{kv.Key}: {where}");
+                if (p == null || kv.Key == Me) continue;
+                var row = new CrewRow { Name = kv.Key, Dot = Grey };
+                var flown = FlownBy(kv.Key);
+                if (flown != null)
+                {
+                    row.Dot = Green;
+                    row.Where = $"flying {flown.vesselName}";
+                    if (flown == active)
+                        row.Where += " (your ship)";
+                    else
+                    {
+                        if (active != null && flown.mainBody == active.mainBody)
+                            row.Where += $" · {Distance(Vector3d.Distance(active.GetWorldPos3D(), flown.GetWorldPos3D()))} away";
+                        row.JoinVessel = flown.id;
+                    }
+                }
+                else if (active != null && p.StatusText == SpectatingMe)
+                {
+                    row.Dot = Blue;
+                    row.Where = $"copilot on {active.vesselName}";
+                }
+                else
+                {
+                    row.Where = !string.IsNullOrEmpty(p.VesselText) ? $"{p.StatusText} ({p.VesselText})" : p.StatusText;
+                }
+                Crew.Add(row);
             }
-            _playersText = Sb.ToString().TrimEnd();
+        }
 
+        private static string DescribeMe(Vessel active)
+        {
+            if (active != null)
+                return _role == Role.Pilot ? $"flying {active.vesselName}" : $"copilot on {active.vesselName}";
+            switch (HighLogic.LoadedScene)
+            {
+                case GameScenes.SPACECENTER: return "at the Space Center";
+                case GameScenes.TRACKSTATION: return "in the Tracking Station";
+                case GameScenes.EDITOR: return "building a craft";
+                default: return string.Empty;
+            }
+        }
+
+        /// <summary>The vessel a player flies (holds the control lock of), preferring a loaded one.</summary>
+        private static Vessel FlownBy(string player)
+        {
+            Vessel best = null;
+            foreach (var l in LockSystem.LockQuery.GetAllControlLocks(player))
+            {
+                var v = FlightGlobals.FindVessel(l.VesselId);
+                if (v == null) continue;
+                if (best == null || (v.loaded && !best.loaded)) best = v;
+            }
+            return best;
+        }
+
+        private static string Distance(double m) =>
+            m < 1000 ? $"{m:0} m" : m < 1e6 ? $"{m / 1000:0.#} km" : $"{m / 1e6:0.#} Mm";
+
+        private static void RefreshNet()
+        {
             var pingMs = NetworkStatistics.PingSec * 1000;
-            Sb.Length = 0;
             var worstDelay = 0.0;
+            Sb.Length = 0;
             foreach (var r in CoopReplicaSystem.Singleton.Replicas.Values)
             {
                 if (!r.Driving) continue;
                 worstDelay = Math.Max(worstDelay, r.Delay.Delay);
                 var v = FlightGlobals.FindVessel(r.VesselId);
-                Sb.AppendLine($"{(v != null ? v.vesselName : r.VesselId.ToString().Substring(0, 8))}: lag {Math.Round(r.Delay.MeanLag * 1000)}ms " +
-                              $"jitter {Math.Round(r.Delay.LagDeviation * 1000)}ms, shown {Math.Round(r.Delay.Delay * 1000)}ms behind then projected ({r.LastKind})");
+                Sb.AppendLine($"{(v != null ? v.vesselName : r.VesselId.ToString().Substring(0, 8))}: lag {Math.Round(r.Delay.MeanLag * 1000)} ms, " +
+                              $"jitter {Math.Round(r.Delay.LagDeviation * 1000)} ms, drawn {Math.Round(r.Delay.Delay * 1000)} ms behind and projected to now");
             }
             _netDetails = Sb.Length > 0 ? Sb.ToString().TrimEnd() : "No ships are being received right now.";
             var quality = pingMs < 80 ? "good" : pingMs < 200 ? "ok" : "poor";
-            _netLine = $"Link {quality}: ping {Math.Round(pingMs)}ms" + (worstDelay > 0 ? $", smoothing {Math.Round(worstDelay * 1000)}ms" : string.Empty);
+            _netColor = pingMs < 80 ? Green : pingMs < 200 ? Amber : Red;
+            _netText = $"Link {quality} · ping {Math.Round(pingMs)} ms" + (worstDelay > 0 ? $" · smoothing {Math.Round(worstDelay * 1000)} ms" : string.Empty);
         }
+
+        #region Drawing
 
         protected override void DrawGui()
         {
@@ -137,59 +259,217 @@ namespace LmpClient.Windows.Coop
         protected override void DrawWindowContent(int windowId)
         {
             // Paint a solid background under the content (KSP's window frame is see-through).
-            if (_background != null && Event.current.type == EventType.Repaint)
-                GUI.DrawTexture(new Rect(2, 18, WindowRect.width - 4, WindowRect.height - 20), _background, ScaleMode.StretchToFill, false);
+            if (Event.current.type == EventType.Repaint)
+                GUI.DrawTexture(new Rect(2, 18, WindowRect.width - 4, WindowRect.height - 20), Solid(Background), ScaleMode.StretchToFill, false);
+            // Fold button, left of the close button.
+            if (GUI.Button(new Rect(WindowRect.width - 48, 4, 20, 20), new GUIContent(_compact ? "+" : "-", _compact ? "Show everything" : "Show only the essentials"), _foldStyle))
+            {
+                _compact = !_compact;
+                WindowRect.height = WindowHeight; // let the layout shrink
+            }
             GUI.DragWindow(MoveRect);
+
             GUILayout.BeginVertical();
-
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(_timeLine, BoldGreenLabelStyle);
-            GUILayout.FlexibleSpace();
-            if (_warping && GUILayout.Button("Stop warp"))
-                WarpSystem.Singleton.Shared.RequestStop();
-            GUILayout.EndHorizontal();
-            if (!string.IsNullOrEmpty(_limitLine))
-                GUILayout.Label(_limitLine);
-
-            if (_inFlight)
+            DrawTime();
+            if (_inFlight) DrawFlight();
+            if (!_compact)
             {
-                GUILayout.Space(4);
-                GUILayout.Label(_shipLine, BoldGreenLabelStyle);
-                GUILayout.Label(_pilotLine);
-                if (_iAmPilot)
-                {
-                    if (GUILayout.Button("Release control to copilot"))
-                        CoopControlSystem.Singleton.ReleaseControl();
-                }
-                else if (_canTake)
-                {
-                    GUI.enabled = !CoopControlSystem.Singleton.TakePending;
-                    if (GUILayout.Button(CoopControlSystem.Singleton.TakePending ? "Taking control..." : "Take control"))
-                        CoopControlSystem.Singleton.TakeControl();
-                    GUI.enabled = true;
-                }
-                if (!string.IsNullOrEmpty(_cockpitLine))
-                    GUILayout.Label(_cockpitLine);
+                DrawCrew();
+                DrawNet();
             }
-
-            if (!string.IsNullOrEmpty(_playersText))
-            {
-                GUILayout.Space(4);
-                GUILayout.Label("Players", BoldGreenLabelStyle);
-                GUILayout.Label(_playersText);
-            }
-
-            GUILayout.Space(4);
-            _showNet = GUILayout.Toggle(_showNet, _netLine);
-            if (_showNet)
-                GUILayout.Label(_netDetails);
-
             GUILayout.EndVertical();
         }
 
-        private GUIStyle _windowStyle;
-        private Texture2D _background;
+        private void DrawTime()
+        {
+            GUILayout.BeginHorizontal();
+            Dot(_timeColor);
+            GUILayout.Label(_timeText, _strong);
+            GUILayout.FlexibleSpace();
+            if (_warping && GUILayout.Button("Stop warp", _smallButton))
+                WarpSystem.Singleton.Shared.RequestStop();
+            GUILayout.EndHorizontal();
+            if (!string.IsNullOrEmpty(_limitText))
+                GUILayout.Label(_limitText, Tinted(_small, Amber));
+        }
+
+        private void DrawFlight()
+        {
+            Separator();
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(_shipName, _title);
+            GUILayout.FlexibleSpace();
+            GUILayout.Label(_stageText, _small);
+            GUILayout.EndHorizontal();
+
+            var bannerColor = _role == Role.Pilot ? Green : _role == Role.Copilot ? Blue : Dim;
+            _banner.normal.background = Solid(Color.Lerp(bannerColor, Color.black, 0.25f));
+            GUILayout.Label(_bannerText, _banner, GUILayout.ExpandWidth(true));
+
+            switch (_role)
+            {
+                case Role.Pilot:
+                    if (!_compact)
+                        GUILayout.Label(string.IsNullOrEmpty(_copilots) ? "No copilot aboard yet. Others join from their LunaCoop window." : $"Copilot: {_copilots}", _small);
+                    GUI.enabled = !string.IsNullOrEmpty(_copilots);
+                    if (GUILayout.Button(new GUIContent("Hand controls to copilot", "Your copilot continues the flight from exactly where it is"), _bigButton))
+                        CoopControlSystem.Singleton.ReleaseControl();
+                    GUI.enabled = true;
+                    break;
+                case Role.Copilot:
+                case Role.Unflown:
+                    if (_role == Role.Copilot && !_compact)
+                        GUILayout.Label("Their throttle, SAS and staging show on your gauges. Take over at any time.", _small);
+                    var pending = CoopControlSystem.Singleton.TakePending;
+                    GUI.enabled = !pending;
+                    if (GUILayout.Button(new GUIContent(pending ? "Taking control..." : "Take control", "Fly this ship; the other player becomes copilot"), _bigButton))
+                        CoopControlSystem.Singleton.TakeControl();
+                    GUI.enabled = true;
+                    break;
+            }
+
+        }
+
+        private void DrawCrew()
+        {
+            Separator();
+            GUILayout.Label("CREW", _section);
+            foreach (var row in Crew)
+            {
+                GUILayout.BeginHorizontal();
+                Dot(row.Dot);
+                GUILayout.BeginVertical();
+                GUILayout.Label(row.Name, _value);
+                if (!string.IsNullOrEmpty(row.Where))
+                    GUILayout.Label(row.Where, _small);
+                GUILayout.EndVertical();
+                GUILayout.FlexibleSpace();
+                if (row.JoinVessel != Guid.Empty &&
+                    GUILayout.Button(new GUIContent("Join", $"Switch to {row.Name}'s ship as copilot"), _smallButton, GUILayout.Width(48)))
+                    Join(row.JoinVessel);
+                GUILayout.EndHorizontal();
+            }
+        }
+
+        private void DrawNet()
+        {
+            Separator();
+            GUILayout.BeginHorizontal();
+            Dot(_netColor);
+            GUILayout.Label(_netText, _small);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button(_showNet ? "less" : "more", _smallButton, GUILayout.Width(48)))
+                _showNet = !_showNet;
+            GUILayout.EndHorizontal();
+            if (_showNet)
+                GUILayout.Label(_netDetails, _small);
+        }
+
+        /// <summary>Switch to another player's ship, where this game becomes its copilot.</summary>
+        public static void Join(Guid vesselId)
+        {
+            var target = FlightGlobals.FindVessel(vesselId);
+            if (target == null) return;
+            if (HighLogic.LoadedSceneIsFlight && target.loaded)
+            {
+                VesselSwitcherSystem.Singleton.SwitchToVessel(target);
+                return;
+            }
+            // Far away (or not in flight): what the map view and the Tracking Station do, reload flight focused on it.
+            var index = FlightGlobals.Vessels.IndexOf(target);
+            if (index < 0) return;
+            FlightDriver.StartAndFocusVessel(HighLogic.CurrentGame.Updated(), index);
+        }
+
+        private static void Dot(Color c)
+        {
+            var r = GUILayoutUtility.GetRect(10, 16, GUILayout.Width(10), GUILayout.Height(16));
+            if (Event.current.type == EventType.Repaint)
+                GUI.DrawTexture(new Rect(r.x + 1, r.y + 5, 7, 7), Solid(c));
+            GUILayout.Space(2);
+        }
+
+        private static void Separator()
+        {
+            GUILayout.Space(4);
+            var r = GUILayoutUtility.GetRect(10, 1, GUILayout.ExpandWidth(true), GUILayout.Height(1));
+            if (Event.current.type == EventType.Repaint)
+                GUI.DrawTexture(r, Solid(Line));
+            GUILayout.Space(3);
+        }
+
+        #endregion
+
+        #region Styles
+
+        private GUIStyle _windowStyle, _strong, _title, _value, _small, _section, _banner, _bigButton, _smallButton,
+            _foldStyle;
+        private readonly Dictionary<GUIStyle, Dictionary<Color, GUIStyle>> _tinted = new Dictionary<GUIStyle, Dictionary<Color, GUIStyle>>();
+        private static readonly Dictionary<Color, Texture2D> Textures = new Dictionary<Color, Texture2D>();
         private bool _userMoved;
+
+        private static Texture2D Solid(Color c)
+        {
+            if (Textures.TryGetValue(c, out var t) && t != null) return t;
+            t = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            t.SetPixel(0, 0, c);
+            t.Apply();
+            Textures[c] = t;
+            return t;
+        }
+
+        private GUIStyle Tinted(GUIStyle s, Color c)
+        {
+            if (!_tinted.TryGetValue(s, out var byColor)) _tinted[s] = byColor = new Dictionary<Color, GUIStyle>();
+            if (!byColor.TryGetValue(c, out var t))
+            {
+                t = new GUIStyle(s);
+                t.normal.textColor = c;
+                byColor[c] = t;
+            }
+            return t;
+        }
+
+        private static GUIStyle MakeLabel(GUIStyle from, int size, FontStyle font, Color color)
+        {
+            var s = new GUIStyle(from) { fontSize = size, fontStyle = font, wordWrap = true, richText = false };
+            s.normal.textColor = color;
+            s.margin = new RectOffset(2, 2, 1, 1);
+            s.padding = new RectOffset(1, 1, 1, 1);
+            return s;
+        }
+
+        public override void SetStyles()
+        {
+            _windowStyle = new GUIStyle(Skin.window);
+            var label = Skin.label;
+            _strong = MakeLabel(label, 13, FontStyle.Bold, Color.white);
+            _strong.wordWrap = false;
+            _title = MakeLabel(label, 15, FontStyle.Bold, Color.white);
+            _value = MakeLabel(label, 12, FontStyle.Bold, new Color(0.92f, 0.93f, 0.95f));
+            _small = MakeLabel(label, 11, FontStyle.Normal, new Color(0.72f, 0.74f, 0.77f));
+            _section = MakeLabel(label, 10, FontStyle.Bold, new Color(0.55f, 0.68f, 0.85f));
+            _section.margin = new RectOffset(2, 2, 3, 2);
+
+            _banner = MakeLabel(label, 13, FontStyle.Bold, Color.white);
+            _banner.alignment = TextAnchor.MiddleCenter;
+            _banner.padding = new RectOffset(4, 4, 5, 5);
+            _banner.margin = new RectOffset(2, 2, 4, 3);
+
+            _bigButton = new GUIStyle(Skin.button) { fontSize = 14, fontStyle = FontStyle.Bold, fixedHeight = 30 };
+            _bigButton.margin = new RectOffset(2, 2, 3, 3);
+            _smallButton = new GUIStyle(Skin.button) { fontSize = 11, fixedHeight = 20, padding = new RectOffset(6, 6, 2, 2) };
+            _foldStyle = new GUIStyle(Skin.button) { fontSize = 13, fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 0, 2) };
+
+            WindowRect = new Rect(Screen.width * 0.9f - WindowWidth, 45, WindowWidth, WindowHeight);
+            MoveRect = new Rect(0, 0, int.MaxValue, TitleHeight);
+
+            LayoutOptions = new GUILayoutOption[2];
+            LayoutOptions[0] = GUILayout.MinWidth(WindowWidth);
+            LayoutOptions[1] = GUILayout.MaxWidth(WindowWidth);
+        }
+
+        #endregion
 
         /// <summary>
         /// Top right, clear of LMP's status window (otherwise that one draws over this): above it when there is
@@ -216,24 +496,6 @@ namespace LmpClient.Windows.Coop
             }
             WindowRect.x = Mathf.Max(0, x);
             WindowRect.y = y;
-        }
-
-        public override void SetStyles()
-        {
-            // KSP's window background is see-through; over the busy flight view (and other LMP windows) that is hard
-            // to read, so use the same frame with a solid background.
-            _background = new Texture2D(1, 1, TextureFormat.RGBA32, false);
-            _background.SetPixel(0, 0, new Color(0.09f, 0.10f, 0.11f, 1f));
-            _background.Apply();
-            _windowStyle = new GUIStyle(Skin.window);
-
-            // Top right, above LMP's own status window (which sits centred on the right edge).
-            WindowRect = new Rect(Screen.width * 0.9f - WindowWidth, 45, WindowWidth, WindowHeight);
-            MoveRect = new Rect(0, 0, int.MaxValue, TitleHeight);
-
-            LayoutOptions = new GUILayoutOption[2];
-            LayoutOptions[0] = GUILayout.MinWidth(WindowWidth);
-            LayoutOptions[1] = GUILayout.MaxWidth(WindowWidth);
         }
 
         public override void RemoveWindowLock()

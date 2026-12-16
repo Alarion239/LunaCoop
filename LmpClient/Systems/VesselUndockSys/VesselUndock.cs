@@ -52,6 +52,7 @@ namespace LmpClient.Systems.VesselUndockSys
                     VesselUndockSystem.Singleton.ManuallyUndockingVesselId = protoPart.partRef.vessel.id;
                     VesselUndockSystem.Singleton.IgnoreEvents = true;
 
+                    Coop.CoopReplicaSystem.Singleton.PlaceNow(protoPart.partRef.vessel);
                     protoPart.partRef.Undock(DockedInfo);
                     protoPart.partRef.vessel.id = NewVesselId;
 
