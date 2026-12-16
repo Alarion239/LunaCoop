@@ -21,6 +21,8 @@ namespace Server.Message
         public override void HandleMessage(ClientStructure client, IClientMessageBase message)
         {
             var messageData = message.Data as VesselBaseMsgData;
+            //LunaCoop: while a shared save is being loaded, updates from the old world must not leak into the new one
+            if (CoopSaveSystem.Restoring && messageData?.VesselMessageType != VesselMessageType.CoopSave) return;
             switch (messageData?.VesselMessageType)
             {
                 case VesselMessageType.Sync:
@@ -77,6 +79,9 @@ namespace Server.Message
                     break;
                 case VesselMessageType.Undock:
                     MessageQueuer.RelayMessage<VesselSrvMsg>(client, messageData);
+                    break;
+                case VesselMessageType.CoopSave:
+                    CoopSaveSystem.HandleMessage(client, (VesselCoopSaveMsgData)messageData);
                     break;
                 case VesselMessageType.CoopMotion:
                 case VesselMessageType.CoopCockpit:

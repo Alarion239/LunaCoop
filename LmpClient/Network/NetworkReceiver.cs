@@ -228,6 +228,9 @@ namespace LmpClient.Network
                         case VesselMessageType.CoopControl:
                             CoopControlSystem.Singleton.OnNetworkMessage(msg);
                             break;
+                        case VesselMessageType.CoopSave:
+                            CoopSaveSystem.Singleton.OnNetworkMessage(msg);
+                            break;
                     }
                     break;
                 case ServerMessageType.CraftLibrary:

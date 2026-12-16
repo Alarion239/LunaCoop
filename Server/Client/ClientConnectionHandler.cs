@@ -48,6 +48,7 @@ namespace Server.Client
                     LockSystem.ReleasePlayerLocks(client);
                     WarpSystem.RemoveSubspace(client.Subspace);
                     SharedWarpSystem.PlayerLeft(client);
+                    CoopSaveSystem.PlayerLeft(client);
                 }
 
                 try

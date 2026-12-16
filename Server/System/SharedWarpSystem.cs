@@ -9,6 +9,7 @@ using Server.Log;
 using Server.Server;
 using Server.Settings.Structures;
 using System.Collections.Concurrent;
+using System.Linq;
 
 namespace Server.System
 {
@@ -89,6 +90,37 @@ namespace Server.System
                 foreach (var _ in Arbiter.Players) { anyoneLeft = true; break; }
                 if (!anyoneLeft) Arbiter.Request("Server", WarpLevel.Normal);
                 ApplyIfChanged(force: false);
+            }
+        }
+
+        /// <summary>Current shared game time (KSP universal time).</summary>
+        public static double CurrentGameTime
+        {
+            get
+            {
+                lock (Lock)
+                {
+                    return Clock.GameTimeAt(ServerClockSec);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Sets the shared clock to <paramref name="gameTime"/> at normal speed (loading a shared save). Called while
+        /// nobody is connected; players get the new clock when they join again.
+        /// </summary>
+        public static void ResetTo(double gameTime)
+        {
+            lock (Lock)
+            {
+                foreach (var player in Arbiter.Players.ToArray()) Arbiter.RemovePlayer(player);
+                Arbiter.Request("Server", WarpLevel.Normal);
+                Arbiter.Recompute();
+                var offset = gameTime - ServerClockSec;
+                _clock = new SharedClock(offset);
+                _clock.SetRate(1f, ServerClockSec);
+                Canonical.Time = _clock.BaseOffset;
+                LunaLog.Normal($"[Coop] Shared clock set to {gameTime:F1}");
             }
         }
 

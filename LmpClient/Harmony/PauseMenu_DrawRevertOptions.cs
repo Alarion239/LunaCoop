@@ -20,6 +20,13 @@ namespace LmpClient.Harmony
         private static void PostfixDrawStockRevertOptions(PopupDialog dialog, List<DialogGUIBase> options)
         {
             if (MainSystem.NetworkState < ClientState.Connected) return;
+            // LunaCoop: anyone aboard can ask to revert to the launch, if the server has its launch save.
+            if (Systems.Coop.CoopSaveSystem.Active)
+            {
+                var id = RevertSystem.Singleton.StartingVesselId;
+                if (id == System.Guid.Empty && FlightGlobals.ActiveVessel) id = FlightGlobals.ActiveVessel.id;
+                if (Systems.Coop.CoopSaveSystem.LaunchSaveFor(id).HasValue) return;
+            }
 
             if (FlightGlobals.ActiveVessel && FlightGlobals.ActiveVessel.id == RevertSystem.Singleton.StartingVesselId && !VesselCommon.IsSpectating)
                 return;

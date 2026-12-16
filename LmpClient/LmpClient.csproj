@@ -230,6 +230,7 @@
     <Compile Include="Harmony\LaunchSiteClear_Test.cs" />
     <Compile Include="Harmony\KSCPauseMenu_QuickLoad.cs" />
     <Compile Include="Harmony\QuickSaveLoad_QuickLoad.cs" />
+    <Compile Include="Harmony\QuickSaveLoad_QuickSave.cs" />
     <Compile Include="Harmony\ProtoCrewMember_Die.cs" />
     <Compile Include="Harmony\ShipConstruction_FindVesselsLandedAt.cs" />
     <Compile Include="Harmony\SpaceTracking_FlyVessel.cs" />
@@ -580,6 +581,7 @@
     <Compile Include="Systems\Coop\CoopLaunchSite.cs" />
     <Compile Include="Systems\Coop\CoopCockpit.cs" />
     <Compile Include="Systems\Coop\CoopReplicaSystem.cs" />
+    <Compile Include="Systems\Coop\CoopSaveSystem.cs" />
     <Compile Include="Systems\Coop\CoopControlSystem.cs" />
     <Compile Include="Windows\Coop\CoopWindow.cs" />
     <Compile Include="Windows\Debug\DebugDrawer.cs" />

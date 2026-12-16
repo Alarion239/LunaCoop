@@ -7,6 +7,7 @@ using LmpClient.Systems.Status;
 using LmpClient.Systems.VesselSwitcherSys;
 using LmpClient.Systems.Warp;
 using LmpCommon.Enums;
+using LmpCommon.Message.Data.Vessel;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -275,6 +276,7 @@ namespace LmpClient.Windows.Coop
             if (!_compact)
             {
                 DrawCrew();
+                DrawSaves();
                 DrawNet();
             }
             GUILayout.EndVertical();
@@ -349,6 +351,58 @@ namespace LmpClient.Windows.Coop
                     Join(row.JoinVessel);
                 GUILayout.EndHorizontal();
             }
+        }
+
+        private bool _showSaves;
+
+        private void DrawSaves()
+        {
+            Separator();
+            var reloading = CoopSaveSystem.ReloadStatus;
+            if (reloading != null)
+            {
+                GUILayout.Label(reloading, Tinted(_small, Amber));
+                return;
+            }
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("SAVES", _section);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button(new GUIContent("Quicksave", "Save the shared world for everyone (F5)"), _smallButton))
+                CoopSaveSystem.Singleton.Quicksave();
+            var active = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
+            var launch = active != null ? CoopSaveSystem.LaunchSaveFor(active.id) : null;
+            if (launch.HasValue && GUILayout.Button(new GUIContent("Revert", "Revert to the launch of this ship, for everyone (asks the others first)"), _smallButton))
+                CoopSaveSystem.Singleton.RevertToLaunch(active.id);
+            if (GUILayout.Button(new GUIContent(_showSaves ? "less" : $"all {CoopSaveSystem.Saves.Count}", "Shared saves on the server"), _smallButton, GUILayout.Width(48)))
+                _showSaves = !_showSaves;
+            GUILayout.EndHorizontal();
+            if (!_showSaves) return;
+
+            if (CoopSaveSystem.Saves.Count == 0)
+                GUILayout.Label("No shared saves yet. F5 saves for everyone; every launch is saved too.", _small);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            for (var i = 0; i < CoopSaveSystem.Saves.Count && i < 8; i++)
+            {
+                var e = CoopSaveSystem.Saves[i];
+                GUILayout.BeginHorizontal();
+                GUILayout.BeginVertical();
+                var title = e.Kind == (int)CoopSaveKind.Quick ? "Quicksave" : e.Kind == (int)CoopSaveKind.Launch ? $"Launch of {e.Name}" : e.Name;
+                GUILayout.Label(title, _value);
+                GUILayout.Label($"{Ago(now - e.CreatedUnixSec)} by {e.Player}", _small);
+                GUILayout.EndVertical();
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button(new GUIContent("Load", "Go back to this save, for everyone (asks the others first)"), _smallButton, GUILayout.Width(48)))
+                    CoopSaveSystem.Singleton.Load(e.Id);
+                GUILayout.EndHorizontal();
+            }
+        }
+
+        private static string Ago(long seconds)
+        {
+            if (seconds < 60) return "just now";
+            if (seconds < 3600) return $"{seconds / 60} min ago";
+            if (seconds < 86400) return $"{seconds / 3600} h ago";
+            return $"{seconds / 86400} d ago";
         }
 
         private void DrawNet()

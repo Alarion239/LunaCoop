@@ -293,6 +293,25 @@ namespace LmpClient.Systems.CoopDev
                 case "stopwarp":
                     TimeWarp.SetRate(0, false);
                     return "requested stop";
+                case "quicksave":
+                    QuickSaveLoad.QuickSave();
+                    return "quicksave (F5)";
+                case "namedsave":
+                    Coop.CoopSaveSystem.Singleton.NamedSave();
+                    return "named save";
+                case "quickload":
+                    Coop.CoopSaveSystem.Singleton.Quickload();
+                    return "quickload requested";
+                case "revert":
+                    FlightDriver.RevertToLaunch();
+                    return "revert to launch requested";
+                case "vote":
+                    {
+                        var id = Coop.CoopSaveSystem.PendingVoteSaveId;
+                        if (id == null) return "no vote pending";
+                        Coop.CoopSaveSystem.Singleton.Vote(id, arg != "no");
+                        return "voted " + (arg != "no" ? "yes" : "no");
+                    }
                 case "join":
                     {
                         // What the co-op window's Join button does: hop onto the ship a player flies.
@@ -352,6 +371,8 @@ namespace LmpClient.Systems.CoopDev
                     sb.AppendLine($"sharedTarget={WarpSystem.Singleton.CurrentSubspaceTime.ToString("F3", inv)} subspace={WarpSystem.Singleton.CurrentSubspace}");
                     sb.AppendLine($"limits=rails:{WarpSystem.Singleton.Shared.LocalMaxRails} physics:{WarpSystem.Singleton.Shared.LocalMaxPhysics} reason:{WarpSystem.Singleton.Shared.LocalLimitReason}");
                     sb.AppendLine($"spectating={VesselCommon.IsSpectating}");
+                    sb.AppendLine($"saves={Coop.CoopSaveSystem.Saves.Count} vote={Coop.CoopSaveSystem.PendingVoteSaveId ?? "-"} reload={Coop.CoopSaveSystem.ReloadStatus ?? "-"} " +
+                                  string.Join(" ", Coop.CoopSaveSystem.Saves.Take(6).Select(e => $"[{(LmpCommon.Message.Data.Vessel.CoopSaveKind)e.Kind}:{e.Name}:{e.Player}:{e.VesselId.ToString().Substring(0, 8)}]")));
                     sb.AppendLine($"window=shown:{Windows.Coop.CoopWindow.Singleton.Display} role:{Windows.Coop.CoopWindow.CurrentRole} banner:{Windows.Coop.CoopWindow.BannerText}");
                 }
             }

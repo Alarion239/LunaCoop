@@ -14,6 +14,9 @@ namespace Server.System
 
         private static readonly object LockObj = new object();
 
+        /// <summary>Held while the universe files are written; take it to replace them (loading a shared save).</summary>
+        public static object FilesLock => LockObj;
+
         public static async Task PerformBackupsAsync(CancellationToken token)
         {
             while (ServerContext.ServerRunning)

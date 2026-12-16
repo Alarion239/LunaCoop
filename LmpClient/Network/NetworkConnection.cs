@@ -69,6 +69,10 @@ namespace LmpClient.Network
             if (MainSystem.NetworkState > ClientState.Disconnected || endpoints == null || endpoints.Length == 0)
                 return;
 
+            // LunaCoop: loading a shared save reconnects to the same server by itself.
+            Systems.Coop.CoopSaveSystem.LastEndpoints = endpoints;
+            Systems.Coop.CoopSaveSystem.LastPassword = password;
+
             MainSystem.NetworkState = ClientState.Connecting;
 
             SystemBase.TaskFactory.StartNew(() =>

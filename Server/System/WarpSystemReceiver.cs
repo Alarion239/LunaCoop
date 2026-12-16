@@ -93,6 +93,7 @@ namespace Server.System
             {
                 WarpSystemSender.SendAllSubspaces(client);
                 SharedWarpSystem.SendStateTo(client);
+                CoopSaveSystem.PlayerJoined(client);
             }
         }
     }
