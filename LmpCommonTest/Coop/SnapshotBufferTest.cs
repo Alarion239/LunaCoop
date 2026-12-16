@@ -297,6 +297,28 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void DelayIgnoresAShortHiccup()
+        {
+            var est = new DelayEstimator { SendInterval = 0.04 };
+            for (var i = 0; i < 100; i++) { est.AddSample(0.1 + (i % 2 == 0 ? 0.01 : -0.01)); est.Update(0.04); }
+            var before = est.Target;
+            // A stall on the other side: five packets look 2.5 s old (or 2.5 s in the future after a clock jump).
+            for (var i = 0; i < 5; i++) est.AddSample(i % 2 == 0 ? 2.6 : -2.4);
+            Assert.AreEqual(before, est.Target, 1e-9);
+            for (var i = 0; i < 100; i++) { est.AddSample(0.1); est.Update(0.04); }
+            Assert.IsTrue(est.Delay < 0.2, $"delay {est.Delay}");
+        }
+
+        [TestMethod]
+        public void DelayAdoptsALastingChange()
+        {
+            var est = new DelayEstimator { SendInterval = 0.04 };
+            for (var i = 0; i < 100; i++) est.AddSample(0.1);
+            for (var i = 0; i < 30; i++) est.AddSample(0.7);
+            Assert.AreEqual(0.7, est.MeanLag, 0.02);
+        }
+
+        [TestMethod]
         public void DelayIsClamped()
         {
             var est = new DelayEstimator();

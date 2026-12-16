@@ -1,4 +1,4 @@
-using LmpClient.Base;
+﻿using LmpClient.Base;
 using LmpClient.Events;
 using LmpClient.Extensions;
 using LmpClient.Systems.Lock;
@@ -69,6 +69,9 @@ namespace LmpClient.Systems.TimeSync
         /// Limit at which we won't fix the time with the GAME timescale
         /// </summary>
         private const int MaxPhysicsClockMsError = 3500;
+
+        /// <summary>LunaCoop: with a shared clock, errors beyond this are corrected with a jump rather than by skewing.</summary>
+        private const int SharedMaxSkewMsError = 500;
 
         #endregion
 
@@ -169,7 +172,14 @@ namespace LmpClient.Systems.TimeSync
                 {
                     Time.timeScale = 1;
                 }
-                if (Math.Abs(currentError) > MinPhysicsClockMsError && Math.Abs(currentError) < MaxPhysicsClockMsError)
+                if (SharedWarpController.Active && Math.Abs(currentError) > SharedMaxSkewMsError)
+                {
+                    //LunaCoop: after a stall (loading a vessel, a hitch) get back on the shared clock at once instead of
+                    //running the game fast for seconds; replicas and the other player's view depend on it.
+                    LunaLog.Log($"[LMP] Shared time: rejoining the shared clock (was {currentError:F0} ms off)");
+                    SetGameTime(targetTime);
+                }
+                else if (Math.Abs(currentError) > MinPhysicsClockMsError && Math.Abs(currentError) < MaxPhysicsClockMsError)
                 {
                     //Time error is not so big so we can fix it adjusting the physics time
                     SkewClock();

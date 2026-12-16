@@ -201,6 +201,32 @@ namespace LmpClient.Systems.CoopDev
                 case "sas":
                     vessel.ActionGroups.SetGroup(KSPActionGroup.SAS, arg == "on");
                     return "sas " + arg;
+                case "eva":
+                    {
+                        // eva: the first kerbal aboard the active vessel steps out, and becomes the active vessel.
+                        foreach (var part in vessel.parts)
+                        {
+                            if (part.protoModuleCrew.Count == 0) continue;
+                            var eva = FlightEVA.fetch.spawnEVA(part.protoModuleCrew[0], part, part.airlock, true);
+                            if (eva == null) return "eva failed";
+                            FlightGlobals.ForceSetActiveVessel(eva.vessel);
+                            return $"eva {eva.vessel.vesselName} id={eva.vessel.id}";
+                        }
+                        return "no crew";
+                    }
+                case "push":
+                    {
+                        // push <east> <north> <up>: instant velocity change (m/s) of the active vessel, e.g. to move a kerbal.
+                        var a = arg.Split(' ');
+                        var inv = CultureInfo.InvariantCulture;
+                        var up = (Vector3)(vessel.CoMD - vessel.mainBody.position).normalized;
+                        var north = Vector3.ProjectOnPlane((Vector3)vessel.mainBody.transform.up, up).normalized;
+                        var east = Vector3.Cross(up, north);
+                        var dv = east * float.Parse(a[0], inv) + north * float.Parse(a[1], inv) + up * float.Parse(a[2], inv);
+                        foreach (var part in vessel.parts)
+                            if (part.rb != null) part.rb.AddForce(dv, ForceMode.VelocityChange);
+                        return "pushed " + dv.magnitude.ToString("F1", inv) + " m/s";
+                    }
                 case "sasmode":
                     vessel.Autopilot.SetMode((VesselAutopilot.AutopilotMode)Enum.Parse(typeof(VesselAutopilot.AutopilotMode), arg, true));
                     return "sas mode " + vessel.Autopilot.Mode;
@@ -300,6 +326,18 @@ namespace LmpClient.Systems.CoopDev
                         foreach (var e in p.FindModulesImplementing<ModuleEngines>())
                             if (e.EngineIgnited && e.finalThrust > 0) flames++;
                     sb.AppendLine($"vessel id={v.id} name={v.vesselName} packed={v.packed} lat={v.latitude.ToString("F6", inv)} lon={v.longitude.ToString("F6", inv)} alt={v.altitude.ToString("F2", inv)} srfVel={v.srf_velocity.magnitude.ToString("F2", inv)} thrustingEngines={flames} parts={v.parts.Count}");
+                }
+                // Vessels close by that are not loaded (should normally be none).
+                var active = FlightGlobals.ActiveVessel;
+                if (active != null)
+                {
+                    foreach (var v in FlightGlobals.Vessels)
+                    {
+                        if (v == null || v.loaded || v.mainBody != active.mainBody) continue;
+                        var dist = Vector3d.Distance(v.GetWorldPos3D(), active.GetWorldPos3D());
+                        if (dist < 3000)
+                            sb.AppendLine($"near-unloaded id={v.id} name={v.vesselName} dist={dist.ToString("F0", inv)} sit={v.situation} type={v.vesselType} lat={v.latitude.ToString("F6", inv)} lon={v.longitude.ToString("F6", inv)} alt={v.altitude.ToString("F1", inv)}");
+                    }
                 }
             }
 
