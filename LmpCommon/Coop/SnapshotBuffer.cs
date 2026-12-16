@@ -125,6 +125,52 @@ namespace LmpCommon.Coop
             return true;
         }
 
+        /// <summary>Default lookback used to estimate velocity and acceleration for prediction.</summary>
+        public const double DefaultPredictionWindow = 0.1;
+        /// <summary>Game seconds a pose may be projected ahead.</summary>
+        public const double MaxProjection = 0.6;
+
+        /// <summary>
+        /// Pose at <paramref name="now"/>, predicted from the buffered path at <paramref name="sampleUt"/> (normally
+        /// now minus the playback delay). Velocity and acceleration come from the interpolated path over
+        /// <paramref name="window"/>-second steps rather than from the reported velocity of a single sample, so a
+        /// flexing vessel's wobble is not amplified by the projection; constant acceleration is predicted exactly.
+        /// </summary>
+        public bool TryPredict(double sampleUt, double now, double window, out Snapshot pose, out SampleKind kind)
+        {
+            pose = default(Snapshot);
+            if (!TrySample(sampleUt, out var s0, out kind)) return false;
+
+            if (kind != SampleKind.Interpolated || _items.Count < 2 || window <= 0)
+            {
+                var newest = Newest;
+                pose = Extrapolate(newest, Math.Max(0, Math.Min(MaxProjection, now - newest.Ut)));
+                pose.Ut = now;
+                return true;
+            }
+
+            TrySample(sampleUt - window, out var s1, out _);
+            TrySample(sampleUt - 2 * window, out var s2, out _);
+            var inv = 1 / window;
+            var v1 = (s0.Pos - s1.Pos) * inv;
+            var v2 = (s1.Pos - s2.Pos) * inv;
+            var a = (v1 - v2) * inv;
+            var vAtSample = v1 + a * (window / 2);
+            var d = Math.Max(0, Math.Min(MaxProjection, now - sampleUt));
+
+            var w = Quatd.AngularVelocity(s1.Rot, s0.Rot, window);
+            var wLen = w.Length;
+            pose = new Snapshot
+            {
+                Ut = now,
+                Pos = s0.Pos + vAtSample * d + a * (0.5 * d * d),
+                Vel = vAtSample + a * d,
+                Rot = wLen > 1e-9 ? (Quatd.AxisAngle(w, wLen * d) * s0.Rot).Normalized : s0.Rot,
+                AngVel = w
+            };
+            return true;
+        }
+
         public static Snapshot Extrapolate(Snapshot s, double dt)
         {
             var r = s;

@@ -86,6 +86,24 @@ namespace LmpCommon.Coop
             return new Quatd(a.X * s0 + b.X * s1, a.Y * s0 + b.Y * s1, a.Z * s0 + b.Z * s1, a.W * s0 + b.W * s1).Normalized;
         }
 
+        public Quatd Conjugate => new Quatd(-X, -Y, -Z, W);
+
+        /// <summary>
+        /// Average angular velocity (rad/s, world frame, applied on the left like <see cref="AxisAngle"/>) that turns
+        /// <paramref name="from"/> into <paramref name="to"/> in <paramref name="dt"/> seconds.
+        /// </summary>
+        public static Vec3d AngularVelocity(Quatd from, Quatd to, double dt)
+        {
+            if (dt <= 0) return Vec3d.Zero;
+            var d = (to.Normalized * from.Normalized.Conjugate).Normalized;
+            if (d.W < 0) d = new Quatd(-d.X, -d.Y, -d.Z, -d.W);
+            var sinHalf = Math.Sqrt(d.X * d.X + d.Y * d.Y + d.Z * d.Z);
+            if (sinHalf < 1e-12) return Vec3d.Zero;
+            var angle = 2 * Math.Atan2(sinHalf, d.W);
+            var k = angle / (sinHalf * dt);
+            return new Vec3d(d.X * k, d.Y * k, d.Z * k);
+        }
+
         /// <summary>Angle between two rotations in degrees.</summary>
         public static double AngleDeg(Quatd a, Quatd b)
         {

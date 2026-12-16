@@ -36,6 +36,63 @@ namespace LmpCommonTest.Coop
             Assert.AreEqual(190.0, s.Pos.X, 1e-9);
         }
 
+        private static Snapshot Accel(double ut, Vec3d a, Vec3d v0)
+        {
+            return new Snapshot { Ut = ut, Pos = v0 * ut + a * (0.5 * ut * ut), Vel = v0 + a * ut, Rot = Quatd.Identity };
+        }
+
+        [TestMethod]
+        public void PredictIsExactForConstantAcceleration()
+        {
+            var b = new SnapshotBuffer();
+            var a = new Vec3d(30, -9.8, 2);
+            var v0 = new Vec3d(150, 20, 0);
+            for (var i = 0; i <= 50; i++) b.Add(Accel(i * 0.04, a, v0));
+            Assert.IsTrue(b.TryPredict(1.5, 1.6, 0.1, out var p, out var kind));
+            Assert.AreEqual(SampleKind.Interpolated, kind);
+            var truth = Accel(1.6, a, v0);
+            Assert.AreEqual(0, Vec3d.Distance(p.Pos, truth.Pos), 0.01);
+            Assert.AreEqual(0, Vec3d.Distance(p.Vel, truth.Vel), 0.05);
+        }
+
+        [TestMethod]
+        public void PredictIgnoresVelocityWobble()
+        {
+            // Positions are exact but the reported velocities wobble by +-2 m/s (a flexing rocket's root part).
+            var rnd = new Random(3);
+            var b = new SnapshotBuffer();
+            var v = new Vec3d(160, 0, 0);
+            for (var i = 0; i <= 50; i++)
+            {
+                var s = Linear(i * 0.04, Vec3d.Zero, v);
+                s.Vel = v + new Vec3d((rnd.NextDouble() - 0.5) * 4, (rnd.NextDouble() - 0.5) * 4, 0);
+                b.Add(s);
+            }
+            var worst = 0.0;
+            var naiveWorst = 0.0;
+            for (var t = 1.0; t < 1.8; t += 0.02)
+            {
+                b.TryPredict(t - 0.08, t, 0.1, out var p, out _);
+                worst = Math.Max(worst, Vec3d.Distance(p.Pos, v * t));
+                b.TrySample(t - 0.08, out var s0, out _);
+                naiveWorst = Math.Max(naiveWorst, Vec3d.Distance(s0.Pos + s0.Vel * 0.08, v * t));
+            }
+            Assert.IsTrue(worst < 0.05, $"worst {worst} m");
+            Assert.IsTrue(worst < naiveWorst / 2.5, $"worst {worst} m vs naive {naiveWorst} m");
+        }
+
+        [TestMethod]
+        public void PredictRotationUsesAverageSpin()
+        {
+            var b = new SnapshotBuffer();
+            var w = 0.5; // rad/s around Z
+            for (var i = 0; i <= 50; i++)
+                b.Add(new Snapshot { Ut = i * 0.04, Rot = Quatd.AxisAngle(new Vec3d(0, 0, 1), w * i * 0.04), AngVel = new Vec3d(0, 0, (i % 2 == 0 ? 3 : -3)) });
+            b.TryPredict(1.0, 1.2, 0.1, out var p, out _);
+            var truth = Quatd.AxisAngle(new Vec3d(0, 0, 1), w * 1.2);
+            Assert.AreEqual(0, Quatd.AngleDeg(p.Rot, truth), 0.05);
+        }
+
         [TestMethod]
         public void HermiteHitsEndpointsAndIsExactForConstantVelocity()
         {

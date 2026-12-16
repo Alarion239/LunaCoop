@@ -34,8 +34,6 @@ namespace LmpClient.Systems.Coop
         public const float CockpitMinInterval = 0.05f;
         /// <summary>Replica playback stops (falls back to LMP) when no motion arrived for this many real seconds.</summary>
         public const float StaleAfter = 1.5f;
-        /// <summary>Game seconds a replica may be projected ahead of its interpolated sample.</summary>
-        public const double MaxProjection = 0.6;
 
         private struct IncomingMotion
         {
@@ -105,7 +103,14 @@ namespace LmpClient.Systems.Coop
         #region Public queries
 
         /// <summary>True when this game is drawing the vessel from the co-op stream (LMP must not move it).</summary>
-        public bool IsDriving(Guid vesselId) => Enabled && Replicas.TryGetValue(vesselId, out var r) && r.Driving;
+        public bool IsDriving(Guid vesselId)
+        {
+            if (!Enabled || !Replicas.TryGetValue(vesselId, out var r)) return false;
+            // Re-check right away (not just once per frame) so that the moment the controls pass to another player,
+            // LMP's own position sync never gets a frame to move the vessel.
+            if (!r.Driving && MainSystem.IsUnityThread) UpdateDrivingState(r);
+            return r.Driving;
+        }
 
         public Replica GetReplica(Guid vesselId) => Replicas.TryGetValue(vesselId, out var r) ? r : null;
 
@@ -233,9 +238,9 @@ namespace LmpClient.Systems.Coop
             if (!CoopActive || !HighLogic.LoadedSceneIsFlight) return false;
             if (r.Buffer.Count == 0 || r.BodyIndex < 0 || r.BodyIndex >= FlightGlobals.Bodies.Count) return false;
             if (Time.realtimeSinceStartup - r.LastReceiveRealtime > StaleAfter) return false;
+            if (LockSystem.LockQuery.UpdateLockBelongsToPlayer(r.VesselId, Me)) return false;
             vessel = FlightGlobals.FindVessel(r.VesselId);
             if (vessel == null || !vessel.loaded || vessel.packed) return false;
-            if (LockSystem.LockQuery.UpdateLockBelongsToPlayer(vessel.id, Me)) return false;
             if (r.FlyByWireVessel != null && r.FlyByWireVessel != vessel) return false;
             return true;
         }
@@ -246,23 +251,9 @@ namespace LmpClient.Systems.Coop
             var now = Planetarium.GetUniversalTime();
             var rate = Math.Max(1f, TimeWarp.CurrentRate);
             var sampleUt = now - r.Delay.Delay * rate;
-            if (!r.Buffer.TrySample(sampleUt, out var s, out kind))
-            {
-                pose = default(Snapshot);
+            if (!r.Buffer.TryPredict(sampleUt, now, SnapshotBuffer.DefaultPredictionWindow * rate, out pose, out kind))
                 return false;
-            }
-
-            if (kind == SampleKind.Interpolated)
-            {
-                pose = SnapshotBuffer.Extrapolate(s, Math.Min(MaxProjection, now - sampleUt));
-            }
-            else
-            {
-                var newest = r.Buffer.Newest;
-                pose = SnapshotBuffer.Extrapolate(newest, Math.Max(0, Math.Min(MaxProjection, now - newest.Ut)));
-            }
-            pose.Ut = now;
-            r.Buffer.Trim(sampleUt - 1.0);
+            r.Buffer.Trim(sampleUt - 1.0 - 2 * SnapshotBuffer.DefaultPredictionWindow * rate);
             return true;
         }
 
