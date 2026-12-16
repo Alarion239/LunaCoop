@@ -51,7 +51,12 @@ namespace LmpClient.Systems.Coop
             public float LastReceiveRealtime;
             public CoopCockpit Cockpit;
             public bool Driving;
+            /// <summary>Realtime of the last physics frame this game placed the vessel from the stream.</summary>
+            public float LastPhysicsDriveRealtime = -1f;
             public SampleKind LastKind;
+            /// <summary>Diagnostics: samples that arrived after a newer one (reordered by the network).</summary>
+            public int LateInserts;
+            public int LastInsertFrame = -1;
             public FlightInputCallback FlyByWire;
             public Vessel FlyByWireVessel;
         }
@@ -168,8 +173,16 @@ namespace LmpClient.Systems.Coop
                     r.Buffer.Clear();
                     r.BodyIndex = m.BodyIndex;
                 }
+                var late = r.Buffer.Count > 0 && m.Snapshot.Ut < r.Buffer.Newest.Ut;
                 if (r.Buffer.Add(m.Snapshot))
+                {
                     r.Delay.AddSample((now - m.Snapshot.Ut) / rate);
+                    if (late)
+                    {
+                        r.LateInserts++;
+                        r.LastInsertFrame = Time.frameCount;
+                    }
+                }
                 r.LastReceiveRealtime = Time.realtimeSinceStartup;
             }
 
@@ -276,6 +289,7 @@ namespace LmpClient.Systems.Coop
                 try
                 {
                     CoopFrames.Apply(vessel, FlightGlobals.Bodies[r.BodyIndex], pose, physics);
+                    if (physics) r.LastPhysicsDriveRealtime = Time.realtimeSinceStartup;
                 }
                 catch (Exception e)
                 {

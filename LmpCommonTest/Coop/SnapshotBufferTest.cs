@@ -42,6 +42,31 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void PredictBeyondNewestUsesPathAcceleration()
+        {
+            // The stream pauses (controls changing hands): we must keep predicting with the path's acceleration and
+            // must not trust the wobbling reported velocity of the newest sample.
+            var rnd = new Random(5);
+            var b = new SnapshotBuffer();
+            var a = new Vec3d(0, -9.8, 25);
+            var v0 = new Vec3d(40, 0, -150);
+            for (var i = 0; i <= 25; i++)
+            {
+                var s = Accel(i * 0.04, a, v0);
+                s.Vel = s.Vel + new Vec3d((rnd.NextDouble() - 0.5) * 6, 0, (rnd.NextDouble() - 0.5) * 6);
+                b.Add(s);
+            }
+            // Newest sample is at 1.0; play back at now - 0.17 with now going 0.3 s past the newest sample.
+            for (var now = 1.0; now <= 1.3; now += 0.02)
+            {
+                Assert.IsTrue(b.TryPredict(now - 0.17, now, 0.1, out var p, out var kind));
+                var truth = Accel(now, a, v0);
+                Assert.AreEqual(0, Vec3d.Distance(p.Pos, truth.Pos), 0.05, $"now={now} kind={kind}");
+                Assert.AreEqual(0, Vec3d.Distance(p.Vel, truth.Vel), 0.3, $"vel now={now}");
+            }
+        }
+
+        [TestMethod]
         public void PredictIsExactForConstantAcceleration()
         {
             var b = new SnapshotBuffer();
@@ -69,16 +94,15 @@ namespace LmpCommonTest.Coop
                 b.Add(s);
             }
             var worst = 0.0;
-            var naiveWorst = 0.0;
             for (var t = 1.0; t < 1.8; t += 0.02)
             {
                 b.TryPredict(t - 0.08, t, 0.1, out var p, out _);
                 worst = Math.Max(worst, Vec3d.Distance(p.Pos, v * t));
-                b.TrySample(t - 0.08, out var s0, out _);
-                naiveWorst = Math.Max(naiveWorst, Vec3d.Distance(s0.Pos + s0.Vel * 0.08, v * t));
+                // Plain interpolation between samples must not follow the wobble either.
+                b.TrySample(t - 0.05, out var s0, out _);
+                worst = Math.Max(worst, Vec3d.Distance(s0.Pos, v * (t - 0.05)));
             }
-            Assert.IsTrue(worst < 0.05, $"worst {worst} m");
-            Assert.IsTrue(worst < naiveWorst / 2.5, $"worst {worst} m vs naive {naiveWorst} m");
+            Assert.IsTrue(worst < 0.005, $"worst {worst} m");
         }
 
         [TestMethod]

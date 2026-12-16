@@ -258,7 +258,12 @@ namespace LmpClient.Systems.Coop
                 return;
 
             var h = p.Handover;
-            if (h != null && h.HasSnapshot && v.loaded && !v.packed && h.BodyIndex >= 0 && h.BodyIndex < FlightGlobals.Bodies.Count)
+            var replica = CoopReplicaSystem.Singleton.GetReplica(v.id);
+            // If this game was drawing the vessel from the pilot's stream until a moment ago, its physics state is
+            // already the pilot's (to within centimetres) and moving: just carry on from it, so the controls change
+            // hands with no step at all. The handover snapshot is only for when we were not watching closely.
+            var continuing = replica != null && Time.realtimeSinceStartup - replica.LastPhysicsDriveRealtime < 0.3f;
+            if (!continuing && h != null && h.HasSnapshot && v.loaded && !v.packed && h.BodyIndex >= 0 && h.BodyIndex < FlightGlobals.Bodies.Count)
             {
                 var now = Planetarium.GetUniversalTime();
                 var pose = SnapshotBuffer.Extrapolate(h.Snapshot, Math.Max(0, Math.Min(1.0, now - h.Snapshot.Ut)));
@@ -269,7 +274,7 @@ namespace LmpClient.Systems.Coop
             FlightInputHandler.state.mainThrottle = throttle;
             v.ctrlState.mainThrottle = throttle;
             LunaScreenMsg.PostScreenMessage("You have the controls", 3f, ScreenMessageStyle.UPPER_CENTER);
-            LunaLog.Log($"[Coop] Took the controls of {v.vesselName} (handover snapshot: {h != null && h.HasSnapshot})");
+            LunaLog.Log($"[Coop] Took the controls of {v.vesselName} ({(continuing ? "continuing from the stream" : h != null && h.HasSnapshot ? "from the handover snapshot" : "as is")})");
             _pending = null;
         }
 

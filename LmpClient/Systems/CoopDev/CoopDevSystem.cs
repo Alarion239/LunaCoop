@@ -35,6 +35,16 @@ namespace LmpClient.Systems.CoopDev
         private static double _lastTrackUt;
         private static StreamWriter _trackWriter;
 
+        private static string ReplicaDiag(Guid id, double ut)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var r = Coop.CoopReplicaSystem.Singleton.GetReplica(id);
+            if (r == null || r.Buffer.Count == 0) return $",,,,,{Time.frameCount}";
+            return string.Join(",", r.LastKind.ToString(), (r.Delay.Delay * 1000).ToString("F0", inv),
+                ((ut - r.Buffer.Newest.Ut) * 1000).ToString("F0", inv), r.Buffer.Count.ToString(inv),
+                r.LastInsertFrame == Time.frameCount ? "1" : "0", Time.frameCount.ToString(inv));
+        }
+
         /// <summary>Logs the body-fixed position of every loaded vessel at each new game time (for sync error measurement).</summary>
         private void Track()
         {
@@ -59,7 +69,7 @@ namespace LmpClient.Systems.CoopDev
                     p.x.ToString("F4", inv), p.y.ToString("F4", inv), p.z.ToString("F4", inv),
                     r.x.ToString("F6", inv), r.y.ToString("F6", inv), r.z.ToString("F6", inv), r.w.ToString("F6", inv),
                     Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? "1" : "0", v.packed ? "1" : "0",
-                    Time.realtimeSinceStartup.ToString("F4", inv)));
+                    Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut)));
             }
         }
 
@@ -235,7 +245,7 @@ namespace LmpClient.Systems.CoopDev
                         var seconds = arg.Length > 0 ? float.Parse(arg, CultureInfo.InvariantCulture) : 20f;
                         _trackWriter?.Close();
                         _trackWriter = new StreamWriter(Path.Combine(DataDir, "coop-track.csv"), false);
-                        _trackWriter.WriteLine("ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime");
+                        _trackWriter.WriteLine("ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame");
                         _trackUntil = Time.realtimeSinceStartup + seconds;
                         _lastTrackUt = 0;
                         return $"tracking for {seconds}s";

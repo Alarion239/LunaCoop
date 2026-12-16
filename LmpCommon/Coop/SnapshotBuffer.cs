@@ -120,9 +120,38 @@ namespace LmpCommon.Coop
                 else hi = mid;
             }
 
-            result = Interpolate(_items[lo], _items[hi], ut);
+            var a = _items[lo];
+            var b = _items[hi];
+            a.Vel = PathVelocity(lo);
+            b.Vel = PathVelocity(hi);
+            result = Interpolate(a, b, ut);
             kind = SampleKind.Interpolated;
             return true;
+        }
+
+        /// <summary>Samples further apart than this are not used together to estimate a velocity.</summary>
+        public const double MaxTangentSpan = 0.3;
+
+        /// <summary>
+        /// Velocity at sample <paramref name="i"/> taken from the positions around it (derivative of the quadratic
+        /// through three neighbouring samples), which is exact under constant acceleration. The velocity a sample
+        /// reports is that of one part of a vessel that flexes, so it wobbles; positions do not.
+        /// </summary>
+        public Vec3d PathVelocity(int i)
+        {
+            var n = _items.Count;
+            if (n < 3) return _items[i].Vel;
+            var j = Math.Max(0, Math.Min(n - 3, i - 1));
+            var p0 = _items[j];
+            var p1 = _items[j + 1];
+            var p2 = _items[j + 2];
+            double t0 = p0.Ut, t1 = p1.Ut, t2 = p2.Ut;
+            if (t2 - t0 > MaxTangentSpan || t1 - t0 < 1e-6 || t2 - t1 < 1e-6) return _items[i].Vel;
+            var t = _items[i].Ut;
+            var c0 = (2 * t - t1 - t2) / ((t0 - t1) * (t0 - t2));
+            var c1 = (2 * t - t0 - t2) / ((t1 - t0) * (t1 - t2));
+            var c2 = (2 * t - t0 - t1) / ((t2 - t0) * (t2 - t1));
+            return p0.Pos * c0 + p1.Pos * c1 + p2.Pos * c2;
         }
 
         /// <summary>Default lookback used to estimate velocity and acceleration for prediction.</summary>
@@ -139,34 +168,46 @@ namespace LmpCommon.Coop
         public bool TryPredict(double sampleUt, double now, double window, out Snapshot pose, out SampleKind kind)
         {
             pose = default(Snapshot);
-            if (!TrySample(sampleUt, out var s0, out kind)) return false;
+            kind = SampleKind.None;
+            if (_items.Count == 0) return false;
 
-            if (kind != SampleKind.Interpolated || _items.Count < 2 || window <= 0)
+            // Predict from the playback point, or from the newest sample if the stream has paused (e.g. while the
+            // controls change hands): either way using the motion of the path, not one sample's reported velocity.
+            var newest = Newest;
+            var anchor = Math.Min(sampleUt, newest.Ut);
+            var w = Math.Min(window, (anchor - _items[0].Ut) / 2);
+            if (sampleUt > newest.Ut)
+                kind = sampleUt - newest.Ut <= MaxExtrapolation ? SampleKind.Extrapolated : SampleKind.Held;
+            else
+                kind = sampleUt < _items[0].Ut ? SampleKind.Extrapolated : SampleKind.Interpolated;
+
+            if (_items.Count < 3 || w < 0.02)
             {
-                var newest = Newest;
-                pose = Extrapolate(newest, Math.Max(0, Math.Min(MaxProjection, now - newest.Ut)));
+                TrySample(Math.Max(sampleUt, _items[0].Ut) > newest.Ut ? newest.Ut : sampleUt, out var s, out _);
+                pose = Extrapolate(s, Math.Max(0, Math.Min(MaxProjection, now - Math.Min(sampleUt, newest.Ut))));
                 pose.Ut = now;
                 return true;
             }
 
-            TrySample(sampleUt - window, out var s1, out _);
-            TrySample(sampleUt - 2 * window, out var s2, out _);
-            var inv = 1 / window;
+            TrySample(anchor, out var s0, out _);
+            TrySample(anchor - w, out var s1, out _);
+            TrySample(anchor - 2 * w, out var s2, out _);
+            var inv = 1 / w;
             var v1 = (s0.Pos - s1.Pos) * inv;
             var v2 = (s1.Pos - s2.Pos) * inv;
             var a = (v1 - v2) * inv;
-            var vAtSample = v1 + a * (window / 2);
-            var d = Math.Max(0, Math.Min(MaxProjection, now - sampleUt));
+            var vAtAnchor = v1 + a * (w / 2);
+            var d = Math.Max(0, Math.Min(MaxProjection, now - anchor));
 
-            var w = Quatd.AngularVelocity(s1.Rot, s0.Rot, window);
-            var wLen = w.Length;
+            var spin = Quatd.AngularVelocity(s1.Rot, s0.Rot, w);
+            var spinRate = spin.Length;
             pose = new Snapshot
             {
                 Ut = now,
-                Pos = s0.Pos + vAtSample * d + a * (0.5 * d * d),
-                Vel = vAtSample + a * d,
-                Rot = wLen > 1e-9 ? (Quatd.AxisAngle(w, wLen * d) * s0.Rot).Normalized : s0.Rot,
-                AngVel = w
+                Pos = s0.Pos + vAtAnchor * d + a * (0.5 * d * d),
+                Vel = vAtAnchor + a * d,
+                Rot = spinRate > 1e-9 ? (Quatd.AxisAngle(spin, spinRate * d) * s0.Rot).Normalized : s0.Rot,
+                AngVel = spin
             };
             return true;
         }
