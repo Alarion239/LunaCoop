@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -45,6 +45,21 @@ namespace LmpClient.Systems.CoopDev
                 r.LastInsertFrame == Time.frameCount ? "1" : "0", Time.frameCount.ToString(inv));
         }
 
+        private static string AppliedGap(Vessel v, Vector3d bodyPos)
+        {
+            var r = Coop.CoopReplicaSystem.Singleton.GetReplica(v.id);
+            if (r == null || !Coop.CoopReplicaSystem.Singleton.IsDriving(v.id)) return "";
+            var a = r.LastAppliedPos;
+            return (bodyPos - new Vector3d(a.X, a.Y, a.Z)).magnitude.ToString("F3", CultureInfo.InvariantCulture);
+        }
+
+        private static string EvaState(Vessel v)
+        {
+            if (!v.isEVA || v.evaController == null) return "";
+            var fsm = v.evaController.fsm;
+            return (fsm?.currentStateName ?? "?").Replace(",", " ") + (v.evaController.isRagdoll ? "/ragdoll" : "");
+        }
+
         /// <summary>Logs the body-fixed position of every loaded vessel at each new game time (for sync error measurement).</summary>
         private void Track()
         {
@@ -69,7 +84,7 @@ namespace LmpClient.Systems.CoopDev
                     p.x.ToString("F4", inv), p.y.ToString("F4", inv), p.z.ToString("F4", inv),
                     r.x.ToString("F6", inv), r.y.ToString("F6", inv), r.z.ToString("F6", inv), r.w.ToString("F6", inv),
                     Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? "1" : "0", v.packed ? "1" : "0",
-                    Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut)));
+                    Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut), AppliedGap(v, p), EvaState(v)));
             }
         }
 
@@ -271,7 +286,7 @@ namespace LmpClient.Systems.CoopDev
                         var seconds = arg.Length > 0 ? float.Parse(arg, CultureInfo.InvariantCulture) : 20f;
                         _trackWriter?.Close();
                         _trackWriter = new StreamWriter(Path.Combine(DataDir, "coop-track.csv"), false);
-                        _trackWriter.WriteLine("ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame");
+                        _trackWriter.WriteLine("ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva");
                         _trackUntil = Time.realtimeSinceStartup + seconds;
                         _lastTrackUt = 0;
                         return $"tracking for {seconds}s";

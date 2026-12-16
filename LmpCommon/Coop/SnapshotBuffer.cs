@@ -201,9 +201,28 @@ namespace LmpCommon.Coop
             var v1 = (s0.Pos - s1.Pos) * inv;
             var v2 = (s1.Pos - s2.Pos) * inv;
             var a = (v1 - v2) * inv;
-            var aLen = a.Length;
-            if (aLen > MaxPredictedAcceleration) a = a * (MaxPredictedAcceleration / aLen);
-            var vAtAnchor = v1 + a * (w / 2);
+            Vec3d vAtAnchor;
+            if (anchor - 3 * w >= _items[0].Ut)
+            {
+                // Erratic motion (a ragdolling kerbal, a bouncing landing leg) shows as an acceleration that changes
+                // sign from one step to the next. Use only what consecutive estimates agree on (steady thrust passes
+                // unchanged), and take the velocity over the longer span plus that acceleration: exact for constant
+                // acceleration, small for back-and-forth motion.
+                TrySample(anchor - 3 * w, out var s3, out _);
+                var v3 = (s2.Pos - s3.Pos) * inv;
+                a = MinMod(a, (v2 - v3) * inv);
+                if (anchor - 4 * w >= _items[0].Ut)
+                {
+                    TrySample(anchor - 4 * w, out var s4, out _);
+                    a = MinMod(a, (v3 - (s3.Pos - s4.Pos) * inv) * inv);
+                }
+                vAtAnchor = (s0.Pos - s3.Pos) * (inv / 3) + a * (1.5 * w);
+            }
+            else
+            {
+                vAtAnchor = v1 + a * (w / 2);
+            }
+            a = CapAcceleration(a);
             var d = Math.Max(0, Math.Min(MaxProjection, now - anchor));
 
             var spin = Quatd.AngularVelocity(s1.Rot, s0.Rot, w);
@@ -218,6 +237,18 @@ namespace LmpCommon.Coop
             };
             return true;
         }
+
+        private static Vec3d CapAcceleration(Vec3d a)
+        {
+            var len = a.Length;
+            return len > MaxPredictedAcceleration ? a * (MaxPredictedAcceleration / len) : a;
+        }
+
+        /// <summary>Per axis: zero where the two disagree in sign, otherwise the one smaller in magnitude.</summary>
+        private static Vec3d MinMod(Vec3d a, Vec3d b) => new Vec3d(MinMod(a.X, b.X), MinMod(a.Y, b.Y), MinMod(a.Z, b.Z));
+
+        private static double MinMod(double a, double b) =>
+            a * b <= 0 ? 0 : (Math.Abs(a) < Math.Abs(b) ? a : b);
 
         public static Snapshot Extrapolate(Snapshot s, double dt)
         {

@@ -84,6 +84,27 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void PredictDoesNotFlingAShakingVessel()
+        {
+            // A ragdolling kerbal: drifting at 1 m/s while shaking +-0.3 m at 4 Hz (up to ~190 m/s^2).
+            Snapshot Shake(double t) => new Snapshot
+            {
+                Ut = t,
+                Pos = new Vec3d(t, 0.3 * Math.Sin(2 * Math.PI * 4 * t), 0),
+                Rot = Quatd.Identity
+            };
+            var b = new SnapshotBuffer();
+            for (var i = 0; i <= 75; i++) b.Add(Shake(i * 0.04));
+            var worst = 0.0;
+            for (var t = 1.0; t < 2.8; t += 0.02)
+            {
+                Assert.IsTrue(b.TryPredict(t, t + 0.2, 0.1, out var p, out _));
+                worst = Math.Max(worst, (p.Pos - Shake(t + 0.2).Pos).Length);
+            }
+            Assert.IsTrue(worst < 0.7, $"worst {worst}");
+        }
+
+        [TestMethod]
         public void PredictCapsAcceleration()
         {
             // A bounce (ragdolling kerbal, a collision) looks like hundreds of m/s^2 for a moment; projecting that

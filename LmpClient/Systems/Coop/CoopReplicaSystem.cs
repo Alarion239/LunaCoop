@@ -1,4 +1,4 @@
-using LmpClient.Base;
+﻿using LmpClient.Base;
 using LmpClient.Network;
 using LmpClient.Systems.Lock;
 using LmpClient.Systems.SettingsSys;
@@ -58,6 +58,8 @@ namespace LmpClient.Systems.Coop
             public Vec3d BlendPos;
             /// <summary>The pose shown last (after smoothing), for easing toward each new prediction.</summary>
             public Snapshot Shown;
+            /// <summary>Body-fixed position last placed (diagnostics: how far something else moved it since).</summary>
+            public Vec3d LastAppliedPos;
             public bool HasShown;
             public Quatd BlendRot = Quatd.Identity;
             public float BlendStartRealtime = -1f;
@@ -319,6 +321,7 @@ namespace LmpClient.Systems.Coop
                         continue;
                     }
                     CoopFrames.Apply(vessel, body, pose, physics);
+                    r.LastAppliedPos = pose.Pos;
                     if (physics) r.LastPhysicsDriveRealtime = Time.realtimeSinceStartup;
                 }
                 catch (Exception e)
