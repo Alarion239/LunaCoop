@@ -1,0 +1,122 @@
+using LmpCommon.Coop;
+using UnityEngine;
+
+namespace LmpClient.Systems.Coop
+{
+    /// <summary>
+    /// Conversions between Unity world space and the body-fixed frame of a celestial body, in double precision.
+    /// The body-fixed frame rotates with the planet and is independent of floating origin, Krakensbane and
+    /// inverse-rotation mode, so two games can exchange poses in it.
+    /// </summary>
+    public static class CoopFrames
+    {
+        public static Vector3d ToD(Vec3d v) => new Vector3d(v.X, v.Y, v.Z);
+        public static Vec3d FromD(Vector3d v) => new Vec3d(v.x, v.y, v.z);
+        public static Quaternion ToQ(Quatd q) => new Quaternion((float)q.X, (float)q.Y, (float)q.Z, (float)q.W);
+        public static Quatd FromQ(Quaternion q) => new Quatd(q.x, q.y, q.z, q.w);
+
+        public static Vector3d WorldToBodyPos(CelestialBody body, Vector3d worldPos) =>
+            QuaternionD.Inverse(body.rotation) * (worldPos - body.position);
+
+        public static Vector3d BodyToWorldPos(CelestialBody body, Vector3d bodyPos) =>
+            body.rotation * bodyPos + body.position;
+
+        public static Vector3d WorldToBodyDir(CelestialBody body, Vector3d worldDir) =>
+            QuaternionD.Inverse(body.rotation) * worldDir;
+
+        public static Vector3d BodyToWorldDir(CelestialBody body, Vector3d bodyDir) =>
+            body.rotation * bodyDir;
+
+        public static Quaternion WorldToBodyRot(CelestialBody body, Quaternion worldRot) =>
+            Quaternion.Inverse(body.bodyTransform.rotation) * worldRot;
+
+        public static Quaternion BodyToWorldRot(CelestialBody body, Quaternion bodyRot) =>
+            body.bodyTransform.rotation * bodyRot;
+
+        /// <summary>
+        /// Velocity of the rotating (body-fixed) frame at a world position, as seen in Unity world space.
+        /// Zero when KSP is in inverse-rotation mode (the Unity world co-rotates with the body).
+        /// </summary>
+        public static Vector3d FrameVelocity(CelestialBody body, Vector3d worldPos) =>
+            body.inverseRotation ? Vector3d.zero : body.getRFrmVel(worldPos);
+
+        public static Vector3d FrameAngularVelocity(CelestialBody body) =>
+            body.inverseRotation ? Vector3d.zero : body.angularVelocity;
+
+        /// <summary>Samples a loaded vessel's root part in the body-fixed frame.</summary>
+        public static Snapshot Capture(Vessel vessel, double ut)
+        {
+            var body = vessel.mainBody;
+            var root = vessel.rootPart;
+            var worldPos = (Vector3d)vessel.vesselTransform.position;
+            var worldRot = vessel.vesselTransform.rotation;
+
+            Vector3d worldVel;
+            Vector3d angVel;
+            if (root != null && root.rb != null)
+            {
+                worldVel = (Vector3d)root.rb.velocity + Krakensbane.GetFrameVelocity();
+                angVel = root.rb.angularVelocity;
+            }
+            else
+            {
+                worldVel = vessel.velocityD;
+                angVel = vessel.angularVelocityD;
+            }
+
+            var srfVelWorld = worldVel - FrameVelocity(body, worldPos);
+            var relAngVel = angVel - FrameAngularVelocity(body);
+
+            return new Snapshot
+            {
+                Ut = ut,
+                Pos = FromD(WorldToBodyPos(body, worldPos)),
+                Vel = FromD(WorldToBodyDir(body, srfVelWorld)),
+                Rot = FromQ(WorldToBodyRot(body, worldRot)),
+                AngVel = FromD(WorldToBodyDir(body, relAngVel))
+            };
+        }
+
+        /// <summary>
+        /// Places every part of a loaded vessel rigidly at the given body-fixed pose and gives the rigidbodies the
+        /// matching world velocities, so the physics step between our updates moves them along the same path.
+        /// </summary>
+        public static void Apply(Vessel vessel, CelestialBody body, Snapshot s, bool setRigidbodies)
+        {
+            var worldPos = BodyToWorldPos(body, ToD(s.Pos));
+            var worldRot = BodyToWorldRot(body, ToQ(s.Rot));
+            var srfVelWorld = BodyToWorldDir(body, ToD(s.Vel));
+            var rbVel = srfVelWorld + FrameVelocity(body, worldPos) - Krakensbane.GetFrameVelocity();
+            var angVelWorld = (Vector3)(BodyToWorldDir(body, ToD(s.AngVel)) + FrameAngularVelocity(body));
+
+            if (!vessel.loaded)
+            {
+                vessel.vesselTransform.position = worldPos;
+                vessel.vesselTransform.rotation = worldRot;
+                return;
+            }
+
+            var pos = (Vector3)worldPos;
+            for (var i = 0; i < vessel.parts.Count; i++)
+            {
+                var part = vessel.parts[i];
+                if (part == null) continue;
+                var partRot = worldRot * part.orgRot;
+                var offset = worldRot * part.orgPos;
+                var partPos = pos + offset;
+                part.partTransform.rotation = partRot;
+                if (vessel.packed || part.physicalSignificance == Part.PhysicalSignificance.FULL)
+                    part.partTransform.position = partPos;
+
+                if (setRigidbodies && !vessel.packed && part.rb != null)
+                {
+                    part.rb.rotation = partRot;
+                    if (part.physicalSignificance == Part.PhysicalSignificance.FULL)
+                        part.rb.position = partPos;
+                    part.rb.velocity = (Vector3)rbVel + Vector3.Cross(angVelWorld, offset);
+                    part.rb.angularVelocity = angVelWorld;
+                }
+            }
+        }
+    }
+}

@@ -575,6 +575,11 @@
     <Compile Include="Systems\Warp\WarpSystem.cs" />
     <Compile Include="Systems\Warp\SharedWarpController.cs" />
     <Compile Include="Systems\CoopDev\CoopDevSystem.cs" />
+    <Compile Include="Systems\Coop\CoopFrames.cs" />
+    <Compile Include="Systems\Coop\CoopCockpit.cs" />
+    <Compile Include="Systems\Coop\CoopReplicaSystem.cs" />
+    <Compile Include="Systems\Coop\CoopControlSystem.cs" />
+    <Compile Include="Windows\Coop\CoopWindow.cs" />
     <Compile Include="Windows\Debug\DebugDrawer.cs" />
     <Compile Include="Windows\Debug\DebugWindow.cs" />
     <Compile Include="Windows\Mod\ModDrawer.cs" />

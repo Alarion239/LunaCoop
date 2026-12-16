@@ -1,4 +1,5 @@
-﻿using LmpClient.Base;
+using LmpClient.Base;
+using LmpClient.Systems.Coop;
 using LmpClient.Events;
 using LmpClient.Systems.SettingsSys;
 using LmpClient.Systems.TimeSync;
@@ -232,6 +233,8 @@ namespace LmpClient.Systems.VesselFlightStateSys
         private void LunaOnVesselFlyByWire(Guid id, FlightCtrlState st)
         {
             if (!Enabled || !FlightStateSystemReady) return;
+            //LunaCoop: the co-op cockpit stream drives this vessel's controls
+            if (CoopReplicaSystem.Singleton.IsDriving(id)) return;
 
             if (CurrentFlightState.TryGetValue(id, out var value))
             {

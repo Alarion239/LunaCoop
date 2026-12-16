@@ -1,0 +1,295 @@
+using LmpClient.Base;
+using LmpClient.Localization;
+using LmpClient.Network;
+using LmpClient.Systems.CoopDev;
+using LmpClient.Systems.Lock;
+using LmpClient.Systems.SettingsSys;
+using LmpClient.Systems.Warp;
+using LmpClient.Utilities;
+using LmpClient.VesselUtilities;
+using LmpCommon.Coop;
+using LmpCommon.Message.Client;
+using LmpCommon.Message.Data.Vessel;
+using LmpCommon.Message.Interface;
+using System;
+using System.Collections.Concurrent;
+using UnityEngine;
+
+namespace LmpClient.Systems.Coop
+{
+    /// <summary>
+    /// LunaCoop: hand the controls of a shared vessel between players.
+    /// "Take control" asks the pilot, whose game answers at once with its exact current state; the copilot then takes
+    /// the control lock and continues the flight from that state (projected to the present), keeping the throttle.
+    /// "Release control" offers the controls to whoever is watching the vessel. If the pilot's game doesn't answer
+    /// within <see cref="RequestTimeout"/> seconds the copilot takes the controls anyway.
+    /// </summary>
+    public class CoopControlSystem : System<CoopControlSystem>
+    {
+        public override string SystemName { get; } = nameof(CoopControlSystem);
+
+        public const float RequestTimeout = 1.5f;
+
+        private class ControlMsg
+        {
+            public Guid VesselId;
+            public double GameTime;
+            public CoopControlKind Kind;
+            public string From, To;
+            public bool HasSnapshot;
+            public int BodyIndex;
+            public Snapshot Snapshot;
+            public float Throttle;
+        }
+
+        private class PendingTake
+        {
+            public Guid VesselId;
+            public float Since;
+            public bool LockRequested;
+            public ControlMsg Handover;
+        }
+
+        private readonly ConcurrentQueue<ControlMsg> _incoming = new ConcurrentQueue<ControlMsg>();
+        private PendingTake _pending;
+
+        private static string Me => SettingsSystem.CurrentSettings.PlayerName;
+
+        public CoopControlSystem()
+        {
+            CoopDevCommands.Handlers += DevCommand;
+        }
+
+        protected override void OnEnabled()
+        {
+            base.OnEnabled();
+            SetupRoutine(new RoutineDefinition(0, RoutineExecution.Update, ProcessIncoming));
+            TimingManager.FixedUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, FixedHandover);
+        }
+
+        protected override void OnDisabled()
+        {
+            base.OnDisabled();
+            TimingManager.FixedUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, FixedHandover);
+            _pending = null;
+            while (_incoming.TryDequeue(out _)) { }
+        }
+
+        #region Public API (used by the co-op window)
+
+        /// <summary>Who flies the vessel right now (control lock owner), or empty.</summary>
+        public static string PilotOf(Vessel v) => v == null ? string.Empty : LockSystem.LockQuery.GetControlLockOwner(v.id) ?? string.Empty;
+
+        public static bool IAmPilot(Vessel v) => v != null && PilotOf(v) == Me;
+
+        public bool TakePending => _pending != null;
+
+        /// <summary>Ask for the controls of our active vessel (we must be watching it).</summary>
+        public void TakeControl()
+        {
+            var v = FlightGlobals.ActiveVessel;
+            if (v == null || !CoopReplicaSystem.CoopActive) return;
+            var pilot = PilotOf(v);
+            if (pilot == Me) return;
+
+            _pending = new PendingTake { VesselId = v.id, Since = Time.realtimeSinceStartup };
+            if (string.IsNullOrEmpty(pilot))
+            {
+                RequestLock(_pending);
+                return;
+            }
+            Send(new ControlMsg { VesselId = v.id, Kind = CoopControlKind.Request, From = Me, To = pilot });
+            LunaScreenMsg.PostScreenMessage($"Asking {pilot} for the controls...", 2f, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        /// <summary>Offer the controls of our active vessel to whoever is watching it.</summary>
+        public void ReleaseControl()
+        {
+            var v = FlightGlobals.ActiveVessel;
+            if (v == null || !CoopReplicaSystem.CoopActive || !IAmPilot(v)) return;
+            SendHandover(v, string.Empty);
+            LunaScreenMsg.PostScreenMessage("Controls offered to your copilot", 2f, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        #endregion
+
+        #region Network
+
+        public void OnNetworkMessage(IServerMessageBase msg)
+        {
+            try
+            {
+                if (!(msg.Data is VesselCoopControlMsgData d)) return;
+                var c = new ControlMsg
+                {
+                    VesselId = d.VesselId,
+                    GameTime = d.GameTime,
+                    Kind = (CoopControlKind)d.Kind,
+                    From = d.FromPlayer,
+                    To = d.ToPlayer,
+                    HasSnapshot = d.HasSnapshot,
+                    BodyIndex = d.BodyIndex,
+                    Throttle = d.MainThrottle
+                };
+                if (d.HasSnapshot)
+                {
+                    c.Snapshot = new Snapshot
+                    {
+                        Ut = d.GameTime,
+                        Pos = new Vec3d(d.Pos[0], d.Pos[1], d.Pos[2]),
+                        Vel = new Vec3d(d.Vel[0], d.Vel[1], d.Vel[2]),
+                        Rot = new Quatd(d.Rot[0], d.Rot[1], d.Rot[2], d.Rot[3]),
+                        AngVel = new Vec3d(d.AngVel[0], d.AngVel[1], d.AngVel[2])
+                    };
+                }
+                _incoming.Enqueue(c);
+            }
+            finally
+            {
+                msg.Recycle();
+            }
+        }
+
+        private void Send(ControlMsg c)
+        {
+            var d = MessageFactory.CreateNewMessageData<VesselCoopControlMsgData>();
+            d.VesselId = c.VesselId;
+            d.GameTime = c.HasSnapshot ? c.Snapshot.Ut : Planetarium.GetUniversalTime();
+            d.Kind = (int)c.Kind;
+            d.FromPlayer = c.From ?? string.Empty;
+            d.ToPlayer = c.To ?? string.Empty;
+            d.HasSnapshot = c.HasSnapshot;
+            if (c.HasSnapshot)
+            {
+                d.BodyIndex = c.BodyIndex;
+                d.Pos[0] = c.Snapshot.Pos.X; d.Pos[1] = c.Snapshot.Pos.Y; d.Pos[2] = c.Snapshot.Pos.Z;
+                d.Vel[0] = c.Snapshot.Vel.X; d.Vel[1] = c.Snapshot.Vel.Y; d.Vel[2] = c.Snapshot.Vel.Z;
+                d.Rot[0] = (float)c.Snapshot.Rot.X; d.Rot[1] = (float)c.Snapshot.Rot.Y; d.Rot[2] = (float)c.Snapshot.Rot.Z; d.Rot[3] = (float)c.Snapshot.Rot.W;
+                d.AngVel[0] = (float)c.Snapshot.AngVel.X; d.AngVel[1] = (float)c.Snapshot.AngVel.Y; d.AngVel[2] = (float)c.Snapshot.AngVel.Z;
+                d.MainThrottle = c.Throttle;
+            }
+            NetworkSender.QueueOutgoingMessage(MessageFactory.CreateNew<VesselCliMsg>(d));
+        }
+
+        private void SendHandover(Vessel v, string to)
+        {
+            var now = Planetarium.GetUniversalTime();
+            Send(new ControlMsg
+            {
+                VesselId = v.id,
+                Kind = CoopControlKind.Release,
+                From = Me,
+                To = to,
+                HasSnapshot = v.loaded && !v.packed,
+                BodyIndex = v.mainBody.flightGlobalsIndex,
+                Snapshot = v.loaded && !v.packed ? CoopFrames.Capture(v, now) : default(Snapshot),
+                Throttle = v.ctrlState.mainThrottle
+            });
+        }
+
+        #endregion
+
+        #region Unity thread
+
+        private void ProcessIncoming()
+        {
+            while (_incoming.TryDequeue(out var c))
+            {
+                var v = FlightGlobals.FindVessel(c.VesselId);
+                switch (c.Kind)
+                {
+                    case CoopControlKind.Request:
+                        // Someone asks for the controls of a vessel we fly: hand them over right away.
+                        if (c.To == Me && v != null && IAmPilot(v))
+                        {
+                            SendHandover(v, c.From);
+                            LunaScreenMsg.PostScreenMessage($"{c.From} took the controls", 3f, ScreenMessageStyle.UPPER_CENTER);
+                            LunaLog.Log($"[Coop] Handing {v.vesselName} to {c.From}");
+                        }
+                        break;
+                    case CoopControlKind.Release:
+                        // Controls offered to us (or to anyone watching): take them if we watch that vessel.
+                        if (c.From == Me) break;
+                        var forUs = c.To == Me || (string.IsNullOrEmpty(c.To) && v != null && v == FlightGlobals.ActiveVessel && VesselCommon.IsSpectating);
+                        if (!forUs || v == null || v != FlightGlobals.ActiveVessel) break;
+                        if (_pending == null || _pending.VesselId != c.VesselId)
+                            _pending = new PendingTake { VesselId = c.VesselId, Since = Time.realtimeSinceStartup };
+                        _pending.Handover = c;
+                        RequestLock(_pending);
+                        break;
+                }
+            }
+
+            if (_pending != null)
+            {
+                var v = FlightGlobals.FindVessel(_pending.VesselId);
+                if (v == null || v != FlightGlobals.ActiveVessel)
+                {
+                    _pending = null;
+                }
+                else if (!_pending.LockRequested && Time.realtimeSinceStartup - _pending.Since > RequestTimeout)
+                {
+                    LunaLog.Log("[Coop] Pilot did not answer; taking the controls anyway");
+                    RequestLock(_pending);
+                }
+                else if (_pending.LockRequested && Time.realtimeSinceStartup - _pending.Since > 10)
+                {
+                    LunaScreenMsg.PostScreenMessage("Could not take the controls", 3f, ScreenMessageStyle.UPPER_CENTER);
+                    _pending = null;
+                }
+            }
+        }
+
+        private static void RequestLock(PendingTake p)
+        {
+            if (p.LockRequested) return;
+            p.LockRequested = true;
+            LockSystem.Singleton.AcquireControlLock(p.VesselId, true, true);
+        }
+
+        /// <summary>Once the controls are ours, continue the flight from the pilot's handover state.</summary>
+        private void FixedHandover()
+        {
+            var p = _pending;
+            if (p == null || !p.LockRequested) return;
+            var v = FlightGlobals.FindVessel(p.VesselId);
+            if (v == null) return;
+            if (!LockSystem.LockQuery.ControlLockBelongsToPlayer(v.id, Me) || !LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, Me))
+                return;
+
+            var h = p.Handover;
+            if (h != null && h.HasSnapshot && v.loaded && !v.packed && h.BodyIndex >= 0 && h.BodyIndex < FlightGlobals.Bodies.Count)
+            {
+                var now = Planetarium.GetUniversalTime();
+                var pose = SnapshotBuffer.Extrapolate(h.Snapshot, Math.Max(0, Math.Min(1.0, now - h.Snapshot.Ut)));
+                CoopFrames.Apply(v, FlightGlobals.Bodies[h.BodyIndex], pose, true);
+            }
+
+            var throttle = h?.Throttle ?? CoopReplicaSystem.Singleton.GetReplica(v.id)?.Cockpit?.MainThrottle ?? 0f;
+            FlightInputHandler.state.mainThrottle = throttle;
+            v.ctrlState.mainThrottle = throttle;
+            LunaScreenMsg.PostScreenMessage("You have the controls", 3f, ScreenMessageStyle.UPPER_CENTER);
+            LunaLog.Log($"[Coop] Took the controls of {v.vesselName} (handover snapshot: {h != null && h.HasSnapshot})");
+            _pending = null;
+        }
+
+        #endregion
+
+        private bool DevCommand(string verb, string arg, out string result)
+        {
+            result = null;
+            switch (verb)
+            {
+                case "takecontrol":
+                    TakeControl();
+                    result = "take requested";
+                    return true;
+                case "releasecontrol":
+                    ReleaseControl();
+                    result = "release sent";
+                    return true;
+            }
+            return false;
+        }
+    }
+}

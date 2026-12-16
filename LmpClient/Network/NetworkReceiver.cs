@@ -1,4 +1,4 @@
-﻿using Lidgren.Network;
+using Lidgren.Network;
 using LmpClient.Systems.Admin;
 using LmpClient.Systems.Chat;
 using LmpClient.Systems.CraftLibrary;
@@ -27,6 +27,7 @@ using LmpClient.Systems.ShareStrategy;
 using LmpClient.Systems.ShareTechnology;
 using LmpClient.Systems.ShareUpgradeableFacilities;
 using LmpClient.Systems.Status;
+using LmpClient.Systems.Coop;
 using LmpClient.Systems.VesselActionGroupSys;
 using LmpClient.Systems.VesselCoupleSys;
 using LmpClient.Systems.VesselDecoupleSys;
@@ -219,6 +220,13 @@ namespace LmpClient.Network
                             break;
                         case VesselMessageType.Undock:
                             VesselUndockSystem.Singleton.EnqueueMessage(msg);
+                            break;
+                        case VesselMessageType.CoopMotion:
+                        case VesselMessageType.CoopCockpit:
+                            CoopReplicaSystem.Singleton.OnNetworkMessage(msg);
+                            break;
+                        case VesselMessageType.CoopControl:
+                            CoopControlSystem.Singleton.OnNetworkMessage(msg);
                             break;
                     }
                     break;

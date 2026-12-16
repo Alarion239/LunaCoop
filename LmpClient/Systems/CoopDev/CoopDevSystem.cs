@@ -25,7 +25,43 @@ namespace LmpClient.Systems.CoopDev
     /// </summary>
     public class CoopDevSystem : System<CoopDevSystem>
     {
-        public CoopDevSystem() => SetupRoutine(new RoutineDefinition(250, RoutineExecution.Update, Tick));
+        public CoopDevSystem()
+        {
+            SetupRoutine(new RoutineDefinition(250, RoutineExecution.Update, Tick));
+            SetupRoutine(new RoutineDefinition(0, RoutineExecution.LateUpdate, Track));
+        }
+
+        private static float _trackUntil;
+        private static double _lastTrackUt;
+        private static StreamWriter _trackWriter;
+
+        /// <summary>Logs the body-fixed position of every loaded vessel at each new game time (for sync error measurement).</summary>
+        private void Track()
+        {
+            if (_trackWriter == null) return;
+            if (Time.realtimeSinceStartup > _trackUntil || !HighLogic.LoadedSceneIsFlight)
+            {
+                _trackWriter.Close();
+                _trackWriter = null;
+                Log("tracking finished");
+                return;
+            }
+            var ut = Planetarium.GetUniversalTime();
+            if (ut <= _lastTrackUt) return;
+            _lastTrackUt = ut;
+            var inv = CultureInfo.InvariantCulture;
+            foreach (var v in FlightGlobals.VesselsLoaded)
+            {
+                if (v == null || v.mainBody == null) continue;
+                var p = Coop.CoopFrames.WorldToBodyPos(v.mainBody, v.vesselTransform.position);
+                var r = Coop.CoopFrames.WorldToBodyRot(v.mainBody, v.vesselTransform.rotation);
+                _trackWriter.WriteLine(string.Join(",", ut.ToString("F4", inv), v.id.ToString(), v.mainBody.flightGlobalsIndex.ToString(inv),
+                    p.x.ToString("F4", inv), p.y.ToString("F4", inv), p.z.ToString("F4", inv),
+                    r.x.ToString("F6", inv), r.y.ToString("F6", inv), r.z.ToString("F6", inv), r.w.ToString("F6", inv),
+                    Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? "1" : "0", v.packed ? "1" : "0",
+                    Time.realtimeSinceStartup.ToString("F4", inv)));
+            }
+        }
 
         protected override bool AlwaysEnabled => true;
         public override string SystemName { get; } = nameof(CoopDevSystem);
@@ -185,8 +221,24 @@ namespace LmpClient.Systems.CoopDev
                     {
                         var target = FlightGlobals.Vessels.Find(v => v.vesselName.IndexOf(arg, StringComparison.OrdinalIgnoreCase) >= 0 || v.id.ToString().StartsWith(arg));
                         if (target == null) return "no vessel matching " + arg;
-                        VesselSwitcherSystem.Singleton.SwitchToVessel(target);
-                        return "switching to " + target.vesselName;
+                        if (HighLogic.LoadedSceneIsFlight)
+                        {
+                            VesselSwitcherSystem.Singleton.SwitchToVessel(target);
+                            return "switching to " + target.vesselName;
+                        }
+                        // From KSC / tracking station: what the tracking station "Fly" button does.
+                        FlightDriver.StartAndFocusVessel(HighLogic.CurrentGame.Updated(), FlightGlobals.Vessels.IndexOf(target));
+                        return "flying to " + target.vesselName;
+                    }
+                case "track":
+                    {
+                        var seconds = arg.Length > 0 ? float.Parse(arg, CultureInfo.InvariantCulture) : 20f;
+                        _trackWriter?.Close();
+                        _trackWriter = new StreamWriter(Path.Combine(DataDir, "coop-track.csv"), false);
+                        _trackWriter.WriteLine("ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime");
+                        _trackUntil = Time.realtimeSinceStartup + seconds;
+                        _lastTrackUt = 0;
+                        return $"tracking for {seconds}s";
                     }
                 case "quit":
                     Application.Quit();
@@ -224,6 +276,7 @@ namespace LmpClient.Systems.CoopDev
                 var v = FlightGlobals.ActiveVessel;
                 var owner = MainSystem.NetworkState >= ClientState.Running ? LockSystem.LockQuery.GetControlLockOwner(v.id) : "";
                 sb.AppendLine($"active={v.vesselName} id={v.id} sit={v.situation} alt={v.altitude.ToString("F1", inv)} srfSpeed={v.srfSpeed.ToString("F2", inv)} throttle={v.ctrlState.mainThrottle.ToString("F2", inv)} stage={v.currentStage} controlOwner={owner}");
+                sb.AppendLine($"physics rbVel={v.rb_velocityD.magnitude.ToString("F2", inv)} kraken={Krakensbane.GetFrameVelocity().magnitude.ToString("F2", inv)} obtSpeed={v.obt_speed.ToString("F2", inv)} invRot={v.mainBody.inverseRotation} orbitMode={v.orbitDriver?.updateMode} rootRb={(v.rootPart != null && v.rootPart.rb != null ? v.rootPart.rb.velocity.magnitude.ToString("F2", inv) : "-")} kinematic={(v.rootPart != null && v.rootPart.rb != null && v.rootPart.rb.isKinematic)}");
                 sb.AppendLine($"inputThrottle={FlightInputHandler.state.mainThrottle.ToString("F2", inv)} sas={v.ActionGroups[KSPActionGroup.SAS]} rcs={v.ActionGroups[KSPActionGroup.RCS]}");
             }
 

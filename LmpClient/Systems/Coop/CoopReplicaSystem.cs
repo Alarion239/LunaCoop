@@ -1,0 +1,424 @@
+using LmpClient.Base;
+using LmpClient.Network;
+using LmpClient.Systems.Lock;
+using LmpClient.Systems.SettingsSys;
+using LmpClient.Systems.Warp;
+using LmpClient.VesselUtilities;
+using LmpCommon.Coop;
+using LmpCommon.Message.Client;
+using LmpCommon.Message.Data.Vessel;
+using LmpCommon.Message.Interface;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using UnityEngine;
+
+namespace LmpClient.Systems.Coop
+{
+    /// <summary>
+    /// LunaCoop: one game simulates each vessel (the holder of its update lock) and streams its motion and cockpit.
+    /// Every other game shows that vessel as a smooth replica: snapshots are interpolated a little in the past
+    /// (to absorb network jitter) and then projected forward to the present, so ships flying together line up.
+    /// Only active with shared time (WarpMode=Shared); otherwise LMP's normal position sync is used.
+    /// </summary>
+    public class CoopReplicaSystem : System<CoopReplicaSystem>
+    {
+        public override string SystemName { get; } = nameof(CoopReplicaSystem);
+
+        /// <summary>Real seconds between motion samples of one vessel (25 Hz).</summary>
+        public const float MotionInterval = 0.04f;
+        /// <summary>Real seconds between cockpit keep-alives when nothing changes.</summary>
+        public const float CockpitKeepAlive = 0.25f;
+        /// <summary>Real seconds between cockpit samples when something changes.</summary>
+        public const float CockpitMinInterval = 0.05f;
+        /// <summary>Replica playback stops (falls back to LMP) when no motion arrived for this many real seconds.</summary>
+        public const float StaleAfter = 1.5f;
+        /// <summary>Game seconds a replica may be projected ahead of its interpolated sample.</summary>
+        public const double MaxProjection = 0.6;
+
+        private struct IncomingMotion
+        {
+            public Guid VesselId;
+            public int BodyIndex;
+            public Snapshot Snapshot;
+        }
+
+        public class Replica
+        {
+            public Guid VesselId;
+            public int BodyIndex = -1;
+            public readonly SnapshotBuffer Buffer = new SnapshotBuffer();
+            public readonly DelayEstimator Delay = new DelayEstimator { SendInterval = MotionInterval };
+            public float LastReceiveRealtime;
+            public CoopCockpit Cockpit;
+            public bool Driving;
+            public SampleKind LastKind;
+            public FlightInputCallback FlyByWire;
+            public Vessel FlyByWireVessel;
+        }
+
+        private readonly ConcurrentQueue<IncomingMotion> _incomingMotion = new ConcurrentQueue<IncomingMotion>();
+        private readonly ConcurrentQueue<CoopCockpit> _incomingCockpit = new ConcurrentQueue<CoopCockpit>();
+        public readonly Dictionary<Guid, Replica> Replicas = new Dictionary<Guid, Replica>();
+
+        private readonly Dictionary<Guid, float> _lastMotionSent = new Dictionary<Guid, float>();
+        private readonly Dictionary<Guid, double> _lastMotionUt = new Dictionary<Guid, double>();
+        private readonly Dictionary<Guid, float> _lastCockpitSent = new Dictionary<Guid, float>();
+        private readonly Dictionary<Guid, CoopCockpit> _lastCockpit = new Dictionary<Guid, CoopCockpit>();
+        private readonly List<Guid> _toRemove = new List<Guid>();
+
+        public static bool CoopActive => SharedWarpController.Active && MainSystem.NetworkState >= LmpCommon.Enums.ClientState.Running;
+
+        private static string Me => SettingsSystem.CurrentSettings.PlayerName;
+
+        #region Lifecycle
+
+        protected override void OnEnabled()
+        {
+            base.OnEnabled();
+            TimingManager.FixedUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, FixedDrive);
+            TimingManager.LateUpdateAdd(TimingManager.TimingStage.ObscenelyEarly, LateDrive);
+            TimingManager.LateUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, SendStreams);
+            SetupRoutine(new RoutineDefinition(0, RoutineExecution.Update, Drain));
+            SetupRoutine(new RoutineDefinition(1000, RoutineExecution.Update, PublishDebug));
+        }
+
+        protected override void OnDisabled()
+        {
+            base.OnDisabled();
+            TimingManager.FixedUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, FixedDrive);
+            TimingManager.LateUpdateRemove(TimingManager.TimingStage.ObscenelyEarly, LateDrive);
+            TimingManager.LateUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, SendStreams);
+            foreach (var r in Replicas.Values) StopDriving(r);
+            Replicas.Clear();
+            _lastMotionSent.Clear();
+            _lastMotionUt.Clear();
+            _lastCockpitSent.Clear();
+            _lastCockpit.Clear();
+            while (_incomingMotion.TryDequeue(out _)) { }
+            while (_incomingCockpit.TryDequeue(out _)) { }
+        }
+
+        #endregion
+
+        #region Public queries
+
+        /// <summary>True when this game is drawing the vessel from the co-op stream (LMP must not move it).</summary>
+        public bool IsDriving(Guid vesselId) => Enabled && Replicas.TryGetValue(vesselId, out var r) && r.Driving;
+
+        public Replica GetReplica(Guid vesselId) => Replicas.TryGetValue(vesselId, out var r) ? r : null;
+
+        #endregion
+
+        #region Network thread
+
+        /// <summary>Called from the network thread for co-op motion and cockpit messages. Recycles the message.</summary>
+        public void OnNetworkMessage(IServerMessageBase msg)
+        {
+            try
+            {
+                switch (msg.Data)
+                {
+                    case VesselCoopMotionMsgData m:
+                        _incomingMotion.Enqueue(new IncomingMotion
+                        {
+                            VesselId = m.VesselId,
+                            BodyIndex = m.BodyIndex,
+                            Snapshot = new Snapshot
+                            {
+                                Ut = m.GameTime,
+                                Pos = new Vec3d(m.Pos[0], m.Pos[1], m.Pos[2]),
+                                Vel = new Vec3d(m.Vel[0], m.Vel[1], m.Vel[2]),
+                                Rot = new Quatd(m.Rot[0], m.Rot[1], m.Rot[2], m.Rot[3]),
+                                AngVel = new Vec3d(m.AngVel[0], m.AngVel[1], m.AngVel[2])
+                            }
+                        });
+                        break;
+                    case VesselCoopCockpitMsgData c:
+                        _incomingCockpit.Enqueue(CoopCockpit.From(c));
+                        break;
+                }
+            }
+            finally
+            {
+                msg.Recycle();
+            }
+        }
+
+        #endregion
+
+        #region Receive / drive (Unity thread)
+
+        private void Drain()
+        {
+            var now = Planetarium.GetUniversalTime();
+            var rate = Math.Max(1f, TimeWarp.CurrentRate);
+
+            while (_incomingMotion.TryDequeue(out var m))
+            {
+                var r = GetOrCreate(m.VesselId);
+                if (r.BodyIndex != m.BodyIndex)
+                {
+                    r.Buffer.Clear();
+                    r.BodyIndex = m.BodyIndex;
+                }
+                if (r.Buffer.Add(m.Snapshot))
+                    r.Delay.AddSample((now - m.Snapshot.Ut) / rate);
+                r.LastReceiveRealtime = Time.realtimeSinceStartup;
+            }
+
+            while (_incomingCockpit.TryDequeue(out var c))
+            {
+                var r = GetOrCreate(c.VesselId);
+                if (r.Cockpit == null || c.GameTime >= r.Cockpit.GameTime)
+                    r.Cockpit = c;
+            }
+
+            _toRemove.Clear();
+            foreach (var r in Replicas.Values)
+            {
+                r.Delay.Update(Time.unscaledDeltaTime);
+                UpdateDrivingState(r);
+                if (r.Driving) ApplyCockpit(r);
+                if (Time.realtimeSinceStartup - r.LastReceiveRealtime > 30) _toRemove.Add(r.VesselId);
+            }
+            foreach (var id in _toRemove)
+            {
+                StopDriving(Replicas[id]);
+                Replicas.Remove(id);
+            }
+        }
+
+        private Replica GetOrCreate(Guid id)
+        {
+            if (!Replicas.TryGetValue(id, out var r))
+            {
+                r = new Replica { VesselId = id };
+                Replicas[id] = r;
+            }
+            return r;
+        }
+
+        private void UpdateDrivingState(Replica r)
+        {
+            var should = ShouldDrive(r, out var vessel);
+            if (should && !r.Driving)
+            {
+                r.Driving = true;
+                r.FlyByWireVessel = vessel;
+                r.FlyByWire = st => { if (r.Driving && r.Cockpit != null) r.Cockpit.ApplyTo(st); };
+                vessel.OnFlyByWire += r.FlyByWire;
+                LunaLog.Log($"[Coop] Now drawing {vessel.vesselName} from the co-op stream");
+            }
+            else if (!should && r.Driving)
+            {
+                StopDriving(r);
+            }
+        }
+
+        private static void StopDriving(Replica r)
+        {
+            if (r.FlyByWireVessel != null && r.FlyByWire != null)
+                r.FlyByWireVessel.OnFlyByWire -= r.FlyByWire;
+            r.FlyByWireVessel = null;
+            r.FlyByWire = null;
+            if (r.Driving) LunaLog.Log($"[Coop] Stopped drawing {r.VesselId} from the co-op stream");
+            r.Driving = false;
+        }
+
+        private bool ShouldDrive(Replica r, out Vessel vessel)
+        {
+            vessel = null;
+            if (!CoopActive || !HighLogic.LoadedSceneIsFlight) return false;
+            if (r.Buffer.Count == 0 || r.BodyIndex < 0 || r.BodyIndex >= FlightGlobals.Bodies.Count) return false;
+            if (Time.realtimeSinceStartup - r.LastReceiveRealtime > StaleAfter) return false;
+            vessel = FlightGlobals.FindVessel(r.VesselId);
+            if (vessel == null || !vessel.loaded || vessel.packed) return false;
+            if (LockSystem.LockQuery.UpdateLockBelongsToPlayer(vessel.id, Me)) return false;
+            if (r.FlyByWireVessel != null && r.FlyByWireVessel != vessel) return false;
+            return true;
+        }
+
+        /// <summary>Pose a replica should have at the current game time.</summary>
+        public bool TryGetPresentPose(Replica r, out Snapshot pose, out SampleKind kind)
+        {
+            var now = Planetarium.GetUniversalTime();
+            var rate = Math.Max(1f, TimeWarp.CurrentRate);
+            var sampleUt = now - r.Delay.Delay * rate;
+            if (!r.Buffer.TrySample(sampleUt, out var s, out kind))
+            {
+                pose = default(Snapshot);
+                return false;
+            }
+
+            if (kind == SampleKind.Interpolated)
+            {
+                pose = SnapshotBuffer.Extrapolate(s, Math.Min(MaxProjection, now - sampleUt));
+            }
+            else
+            {
+                var newest = r.Buffer.Newest;
+                pose = SnapshotBuffer.Extrapolate(newest, Math.Max(0, Math.Min(MaxProjection, now - newest.Ut)));
+            }
+            pose.Ut = now;
+            r.Buffer.Trim(sampleUt - 1.0);
+            return true;
+        }
+
+        private void FixedDrive() => Drive(true);
+
+        private void LateDrive() => Drive(false);
+
+        private void Drive(bool physics)
+        {
+            if (!Enabled || !HighLogic.LoadedSceneIsFlight) return;
+            foreach (var r in Replicas.Values)
+            {
+                if (!r.Driving || r.FlyByWireVessel == null) continue;
+                var vessel = r.FlyByWireVessel;
+                if (!vessel.loaded || vessel.packed) continue;
+                if (!TryGetPresentPose(r, out var pose, out var kind)) continue;
+                r.LastKind = kind;
+                try
+                {
+                    CoopFrames.Apply(vessel, FlightGlobals.Bodies[r.BodyIndex], pose, physics);
+                }
+                catch (Exception e)
+                {
+                    LunaLog.LogError($"[Coop] Error placing replica {r.VesselId}: {e}");
+                    StopDriving(r);
+                }
+            }
+        }
+
+        private static void ApplyCockpit(Replica r)
+        {
+            var c = r.Cockpit;
+            var v = r.FlyByWireVessel;
+            if (c == null || v == null) return;
+
+            if (v.ActionGroups[KSPActionGroup.SAS] != c.Sas) v.ActionGroups.SetGroup(KSPActionGroup.SAS, c.Sas);
+            if (v.ActionGroups[KSPActionGroup.RCS] != c.Rcs) v.ActionGroups.SetGroup(KSPActionGroup.RCS, c.Rcs);
+            if (c.Sas && v.Autopilot != null && (int)v.Autopilot.Mode != c.SasMode)
+            {
+                var mode = (VesselAutopilot.AutopilotMode)c.SasMode;
+                if (v.Autopilot.CanSetMode(mode)) v.Autopilot.SetMode(mode);
+            }
+
+            // Engines: match ignition so the flames and sounds are the pilot's.
+            var engineIndex = 0;
+            for (var i = 0; i < v.parts.Count && engineIndex < c.EngineIds.Count; i++)
+            {
+                var p = v.parts[i];
+                for (var m = 0; m < p.Modules.Count; m++)
+                {
+                    if (!(p.Modules[m] is ModuleEngines e)) continue;
+                    var idx = FindEngine(c, p.flightID, engineIndex);
+                    if (idx < 0) continue;
+                    engineIndex = idx + 1;
+                    var ignited = c.EngineIgnited[idx];
+                    if (ignited && !e.EngineIgnited) e.Activate();
+                    else if (!ignited && e.EngineIgnited) e.Shutdown();
+                }
+            }
+
+            if (v == FlightGlobals.ActiveVessel && VesselCommon.IsSpectating)
+            {
+                // The copilot's throttle gauge and navball read the input handler state.
+                FlightInputHandler.state.mainThrottle = c.MainThrottle;
+                v.currentStage = c.CurrentStage;
+            }
+        }
+
+        private static int FindEngine(CoopCockpit c, uint flightId, int from)
+        {
+            for (var i = from; i < c.EngineIds.Count; i++)
+                if (c.EngineIds[i] == flightId) return i;
+            for (var i = 0; i < from && i < c.EngineIds.Count; i++)
+                if (c.EngineIds[i] == flightId) return i;
+            return -1;
+        }
+
+        #endregion
+
+        #region Send (Unity thread)
+
+        private void SendStreams()
+        {
+            if (!Enabled || !CoopActive || !HighLogic.LoadedSceneIsFlight) return;
+            var now = Planetarium.GetUniversalTime();
+            var real = Time.realtimeSinceStartup;
+            var me = Me;
+
+            for (var i = 0; i < FlightGlobals.VesselsLoaded.Count; i++)
+            {
+                var v = FlightGlobals.VesselsLoaded[i];
+                if (v == null || v.packed || v.mainBody == null || v.rootPart == null) continue;
+                if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me)) continue;
+                if (IsDriving(v.id)) continue;
+
+                if (!_lastMotionSent.TryGetValue(v.id, out var lastSent) || real - lastSent >= MotionInterval)
+                {
+                    if (!_lastMotionUt.TryGetValue(v.id, out var lastUt) || now > lastUt)
+                    {
+                        SendMotion(v, now);
+                        _lastMotionSent[v.id] = real;
+                        _lastMotionUt[v.id] = now;
+                    }
+                }
+
+                _lastCockpitSent.TryGetValue(v.id, out var lastCockpit);
+                if (real - lastCockpit >= CockpitMinInterval)
+                {
+                    var cockpit = CoopCockpit.Capture(v, now);
+                    _lastCockpit.TryGetValue(v.id, out var prev);
+                    if (real - lastCockpit >= CockpitKeepAlive || cockpit.DiffersNoticeably(prev))
+                    {
+                        var data = MessageFactory.CreateNewMessageData<VesselCoopCockpitMsgData>();
+                        cockpit.Fill(data);
+                        NetworkSender.QueueOutgoingMessage(MessageFactory.CreateNew<VesselCliMsg>(data));
+                        _lastCockpit[v.id] = cockpit;
+                        _lastCockpitSent[v.id] = real;
+                    }
+                }
+            }
+        }
+
+        private static void SendMotion(Vessel v, double ut)
+        {
+            var s = CoopFrames.Capture(v, ut);
+            var data = MessageFactory.CreateNewMessageData<VesselCoopMotionMsgData>();
+            data.VesselId = v.id;
+            data.GameTime = ut;
+            data.BodyIndex = v.mainBody.flightGlobalsIndex;
+            data.Pos[0] = s.Pos.X; data.Pos[1] = s.Pos.Y; data.Pos[2] = s.Pos.Z;
+            data.Vel[0] = s.Vel.X; data.Vel[1] = s.Vel.Y; data.Vel[2] = s.Vel.Z;
+            data.Rot[0] = (float)s.Rot.X; data.Rot[1] = (float)s.Rot.Y; data.Rot[2] = (float)s.Rot.Z; data.Rot[3] = (float)s.Rot.W;
+            data.AngVel[0] = (float)s.AngVel.X; data.AngVel[1] = (float)s.AngVel.Y; data.AngVel[2] = (float)s.AngVel.Z;
+            NetworkSender.QueueOutgoingMessage(MessageFactory.CreateNew<VesselCliMsg>(data));
+        }
+
+        #endregion
+
+        #region Debug
+
+        private void PublishDebug()
+        {
+            var inv = CultureInfo.InvariantCulture;
+            lock (CoopDev.CoopDevSystem.Extra)
+            {
+                CoopDev.CoopDevSystem.Extra.Clear();
+                foreach (var r in Replicas.Values)
+                {
+                    CoopDev.CoopDevSystem.Extra[$"replica {r.VesselId}"] =
+                        $"driving={r.Driving} kind={r.LastKind} snapshots={r.Buffer.Count} delayMs={(r.Delay.Delay * 1000).ToString("F0", inv)} " +
+                        $"lagMs={(r.Delay.MeanLag * 1000).ToString("F0", inv)} jitterMs={(r.Delay.LagDeviation * 1000).ToString("F0", inv)} " +
+                        $"cockpitThrottle={(r.Cockpit != null ? r.Cockpit.MainThrottle.ToString("F2", inv) : "-")}";
+                }
+            }
+        }
+
+        #endregion
+    }
+}

@@ -1,4 +1,5 @@
-﻿using LmpClient.Base;
+using LmpClient.Base;
+using LmpClient.Systems.Coop;
 using LmpClient.Events;
 using LmpClient.Systems.SettingsSys;
 using LmpClient.Systems.TimeSync;
@@ -96,6 +97,8 @@ namespace LmpClient.Systems.VesselPositionSys
 
             foreach (var keyVal in CurrentVesselUpdate)
             {
+                //LunaCoop: vessels drawn from the co-op motion stream are placed by CoopReplicaSystem
+                if (CoopReplicaSystem.Singleton.IsDriving(keyVal.Key)) continue;
                 keyVal.Value.ApplyInterpolatedVesselUpdate();
             }
 
@@ -190,6 +193,9 @@ namespace LmpClient.Systems.VesselPositionSys
         /// </summary>
         public bool VesselHavePositionUpdatesQueued(Guid vesselId)
         {
+            //LunaCoop: a vessel drawn from the co-op stream moves by physics velocities, so KSP must track its orbit
+            if (CoopReplicaSystem.Singleton.IsDriving(vesselId)) return false;
+
             if (TargetVesselUpdateQueue.TryGetValue(vesselId, out var positionQueue))
             {
                 return positionQueue.Count > 0;
