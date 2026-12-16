@@ -106,6 +106,9 @@ namespace LmpClient.Systems.CoopDev
         /// <summary>Extra lines other co-op systems can publish into the status file.</summary>
         public static readonly Dictionary<string, string> Extra = new Dictionary<string, string>();
 
+        /// <summary>True when the harness flag file exists (other co-op systems publish extra status only then).</summary>
+        public static bool HarnessOn => Singleton.Active;
+
         private bool Active
         {
             get

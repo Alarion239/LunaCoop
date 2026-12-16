@@ -1,0 +1,214 @@
+using LmpClient.Systems.CoopDev;
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using UnityEngine;
+
+namespace LmpClient.Systems.Coop
+{
+    /// <summary>
+    /// LunaCoop test harness commands for building together (see CoopDevSystem). Each does what a player's click
+    /// would: the editor fires its usual events and the sync picks the change up like any other.
+    /// </summary>
+    internal static class CoopEditorCommands
+    {
+        private static bool _registered;
+
+        public static void Register()
+        {
+            if (_registered) return;
+            _registered = true;
+            CoopDevCommands.Handlers += Handle;
+        }
+
+        private static Part Find(string idText)
+        {
+            if (idText == "root") return CoopEditorParts.RootPart;
+            if (idText == "held") return CoopEditorParts.SelectedPart;
+            if (!uint.TryParse(idText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)) return null;
+            return Part.allParts.FirstOrDefault(p => p != null && p.persistentId == id);
+        }
+
+        private static bool Handle(string verb, string arg, out string result)
+        {
+            result = null;
+            var a = arg.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var inv = CultureInfo.InvariantCulture;
+            var sys = CoopEditorSystem.Singleton;
+            switch (verb)
+            {
+                case "editor":
+                    switch (arg)
+                    {
+                        case "vab": EditorDriver.StartEditor(EditorFacility.VAB); break;
+                        case "sph": EditorDriver.StartEditor(EditorFacility.SPH); break;
+                        case "exit": HighLogic.LoadScene(GameScenes.SPACECENTER); break;
+                        default: result = "editor vab|sph|exit"; return true;
+                    }
+                    result = "editor " + arg;
+                    return true;
+            }
+            if (!verb.StartsWith("ed.")) return false;
+            if (!HighLogic.LoadedSceneIsEditor || EditorLogic.fetch == null)
+            {
+                result = "not in an editor";
+                return true;
+            }
+
+            switch (verb)
+            {
+                case "ed.status":
+                    result = sys.Status();
+                    return true;
+                case "ed.ids":
+                    {
+                        // Every part here: id name parent [ship|loose|held|ghost].
+                        var sb = new StringBuilder();
+                        var ship = EditorLogic.fetch.ship;
+                        foreach (var p in Part.allParts.Where(p => p != null).OrderBy(p => p.persistentId))
+                        {
+                            var where = ship != null && ship.Contains(p) ? "ship" : p == CoopEditorParts.SelectedPart || p.localRoot == CoopEditorParts.SelectedPart ? "held"
+                                : sys.HeldByOther(p) != null ? "ghost" : p.frozen ? "loose" : "other";
+                            sb.Append($"{p.persistentId}:{p.partInfo.name}:{(p.parent != null ? p.parent.persistentId : 0)}:{where} ");
+                        }
+                        result = sb.ToString();
+                        return true;
+                    }
+                case "ed.add":
+                    {
+                        // ed.add <part> <parent id|root> [parent node=bottom] [own node=top]
+                        var parent = Find(a[1]);
+                        if (parent == null) { result = "no parent " + a[1]; return true; }
+                        var part = CoopEditorParts.NewPart(a[0]);
+                        if (part == null) { result = "no part " + a[0]; return true; }
+                        var ok = CoopEditorParts.AttachStack(part, parent, a.Length > 2 ? a[2] : "bottom", a.Length > 3 ? a[3] : "top");
+                        if (!ok)
+                        {
+                            UnityEngine.Object.DestroyImmediate(part.gameObject);
+                            result = "can't attach there";
+                            return true;
+                        }
+                        result = $"added {part.persistentId}";
+                        return true;
+                    }
+                case "ed.loose":
+                    {
+                        // ed.loose <part> x y z: a new part dropped in empty space.
+                        var part = CoopEditorParts.NewPart(a[0]);
+                        if (part == null) { result = "no part " + a[0]; return true; }
+                        part.transform.position = new Vector3(float.Parse(a[1], inv), float.Parse(a[2], inv), float.Parse(a[3], inv));
+                        part.transform.rotation = Quaternion.identity;
+                        part.gameObject.SetLayerRecursive(CoopEditorParts.LayerLoose, true, CoopEditorParts.IgnoreMask);
+                        part.freeze();
+                        GameEvents.onEditorPartEvent.Fire(ConstructionEventType.PartDropped, part);
+                        result = $"loose {part.persistentId}";
+                        return true;
+                    }
+                case "ed.join":
+                    {
+                        // ed.join <loose root id> <target id|root> [target node=bottom] [own node=top]: attach a loose assembly to the ship.
+                        var loose = Find(a[0]);
+                        var target = Find(a[1]);
+                        if (loose == null || target == null) { result = "no such part"; return true; }
+                        var ok = CoopEditorParts.AttachStack(loose, target, a.Length > 2 ? a[2] : "bottom", a.Length > 3 ? a[3] : "top");
+                        result = ok ? "joined" : "can't attach there";
+                        return true;
+                    }
+                case "ed.delete":
+                    {
+                        var part = Find(a[0]);
+                        if (part == null) { result = "no such part"; return true; }
+                        if (EditorLogic.fetch.ship.Contains(part) && part != CoopEditorParts.RootPart)
+                        {
+                            EditorLogic.DeletePart(part);
+                            EditorLogic.fetch.SetBackup();
+                        }
+                        else
+                        {
+                            sys.MarkDeleted(CoopEditorParts.Subtree(part).Select(p => p.persistentId));
+                            UnityEngine.Object.DestroyImmediate(part.gameObject);
+                            sys.RequestPublish();
+                        }
+                        result = "deleted";
+                        return true;
+                    }
+                case "ed.fuel":
+                    {
+                        // ed.fuel <id> <resource> <amount>
+                        var part = Find(a[0]);
+                        var res = part?.Resources[a[1]];
+                        if (res == null) { result = "no such part or resource"; return true; }
+                        res.amount = Math.Min(res.maxAmount, double.Parse(a[2], inv));
+                        GameEvents.onEditorShipModified.Fire(EditorLogic.fetch.ship);
+                        result = $"{a[1]}={res.amount}";
+                        return true;
+                    }
+                case "ed.workon":
+                    {
+                        var part = Find(a[0]);
+                        result = part == null ? "no such part" : sys.WorkOn(part.persistentId);
+                        return true;
+                    }
+                case "ed.pick":
+                    {
+                        // What clicking a part does (it then follows the mouse).
+                        var part = Find(a[0]);
+                        if (part == null) { result = "no such part"; return true; }
+                        if (CoopEditorSystem.Singleton.HeldByOther(part) != null) { result = "held by " + CoopEditorSystem.Singleton.HeldByOther(part); return true; }
+                        if (part.frozen && !Input.GetKey(KeyCode.LeftShift)) part = part.localRoot;
+                        CoopEditorParts.SelectedPart = part;
+                        CoopEditorParts.Fsm.RunEvent(CoopEditorParts.FsmEvent("on_partPicked"));
+                        result = $"picked {part.persistentId} state={CoopEditorParts.Fsm.currentStateName}";
+                        return true;
+                    }
+                case "ed.drop":
+                    {
+                        // What clicking in empty space with a part in hand does: it stays there, loose.
+                        if (CoopEditorParts.SelectedPart == null) { result = "nothing in hand"; return true; }
+                        CoopEditorParts.Fsm.RunEvent(CoopEditorParts.FsmEvent("on_partDropped"));
+                        result = $"dropped state={CoopEditorParts.Fsm.currentStateName}";
+                        return true;
+                    }
+                case "ed.move":
+                    {
+                        // ed.move <id> x y z: move the part in hand (or a loose root) to a point, as the mouse would.
+                        var part = Find(a[0]);
+                        if (part == null) { result = "no such part"; return true; }
+                        part.transform.position = new Vector3(float.Parse(a[1], inv), float.Parse(a[2], inv), float.Parse(a[3], inv));
+                        result = "moved";
+                        return true;
+                    }
+                case "ed.undo":
+                    CoopEditorParts.RestoreState(-1);
+                    result = "undo";
+                    return true;
+                case "ed.redo":
+                    CoopEditorParts.RestoreState(1);
+                    result = "redo";
+                    return true;
+                case "ed.load":
+                    {
+                        var path = Path.Combine(MainSystem.KspPath, arg);
+                        if (!File.Exists(path)) { result = "no craft at " + path; return true; }
+                        EditorLogic.LoadShipFromFile(path);
+                        result = "loading " + arg;
+                        return true;
+                    }
+                case "ed.name":
+                    EditorLogic.fetch.shipNameField.text = arg;
+                    EditorLogic.fetch.ship.shipName = arg;
+                    sys.RequestPublish();
+                    result = "named " + arg;
+                    return true;
+                case "ed.launch":
+                    EditorLogic.fetch.launchVessel();
+                    result = "launching";
+                    return true;
+            }
+            result = "unknown ed. command";
+            return true;
+        }
+    }
+}

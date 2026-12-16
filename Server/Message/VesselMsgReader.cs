@@ -83,6 +83,9 @@ namespace Server.Message
                 case VesselMessageType.CoopSave:
                     CoopSaveSystem.HandleMessage(client, (VesselCoopSaveMsgData)messageData);
                     break;
+                case VesselMessageType.CoopEditor:
+                    CoopEditorSystem.HandleMessage(client, (VesselCoopEditorMsgData)messageData);
+                    break;
                 case VesselMessageType.CoopMotion:
                 case VesselMessageType.CoopCockpit:
                 case VesselMessageType.CoopControl:

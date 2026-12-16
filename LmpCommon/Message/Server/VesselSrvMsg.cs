@@ -37,6 +37,7 @@ namespace LmpCommon.Message.Server
             [(ushort)VesselMessageType.CoopCockpit] = typeof(VesselCoopCockpitMsgData),
             [(ushort)VesselMessageType.CoopControl] = typeof(VesselCoopControlMsgData),
             [(ushort)VesselMessageType.CoopSave] = typeof(VesselCoopSaveMsgData),
+            [(ushort)VesselMessageType.CoopEditor] = typeof(VesselCoopEditorMsgData),
         };
 
         public override ServerMessageType MessageType => ServerMessageType.Vessel;
@@ -50,7 +51,8 @@ namespace LmpCommon.Message.Server
         /// </summary>
         private bool IsCoopStream()
         {
-            return Data.SubType == (ushort)VesselMessageType.CoopMotion || Data.SubType == (ushort)VesselMessageType.CoopCockpit;
+            return Data.SubType == (ushort)VesselMessageType.CoopMotion || Data.SubType == (ushort)VesselMessageType.CoopCockpit
+                   || Data is VesselCoopEditorMsgData e && e.IsPose;
         }
 
         private bool IsUnreliableMessage()

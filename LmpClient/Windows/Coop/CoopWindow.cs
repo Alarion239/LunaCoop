@@ -117,6 +117,7 @@ namespace LmpClient.Windows.Coop
         {
             RefreshTime();
             RefreshFlight();
+            RefreshBuilding();
             RefreshCrew();
             RefreshNet();
         }
@@ -199,6 +200,22 @@ namespace LmpClient.Windows.Coop
             }
         }
 
+        private static bool _building;
+        private static string _buildingText = string.Empty;
+        private static readonly List<CoopEditorSystem.Assembly> Assemblies = new List<CoopEditorSystem.Assembly>();
+
+        private static void RefreshBuilding()
+        {
+            var sys = CoopEditorSystem.Singleton;
+            _building = CoopEditorSystem.Active && sys.Joined;
+            Assemblies.Clear();
+            if (!_building) return;
+            Assemblies.AddRange(sys.Assemblies());
+            var others = sys.Others.OrderBy(n => n).ToArray();
+            var where = sys.Facility == 1 ? "SPH" : "VAB";
+            _buildingText = others.Length > 0 ? $"Building with {string.Join(", ", others)}" : $"Shared {where} build · only you here";
+        }
+
         private static string DescribeMe(Vessel active)
         {
             if (active != null)
@@ -273,6 +290,7 @@ namespace LmpClient.Windows.Coop
             GUILayout.BeginVertical();
             DrawTime();
             if (_inFlight) DrawFlight();
+            if (_building) DrawBuilding();
             if (!_compact)
             {
                 DrawCrew();
@@ -330,6 +348,34 @@ namespace LmpClient.Windows.Coop
                     break;
             }
 
+        }
+
+        private void DrawBuilding()
+        {
+            Separator();
+            GUILayout.Label(_buildingText, _value);
+            if (Assemblies.Count <= 1 && _compact) return;
+            if (Assemblies.Count <= 1)
+            {
+                GUILayout.Label("Drop a part in empty space to start another assembly.", _small);
+                return;
+            }
+            for (var i = 0; i < Assemblies.Count && i < 6; i++)
+            {
+                var a = Assemblies[i];
+                GUILayout.BeginHorizontal();
+                Dot(a.Mine ? Green : a.Holder != null ? Amber : Grey);
+                GUILayout.Label($"{a.Name} · {a.Parts} part{(a.Parts == 1 ? "" : "s")}" + (a.Mine ? " (yours)" : ""), _small);
+                GUILayout.FlexibleSpace();
+                if (a.Holder != null && !a.Mine)
+                    GUILayout.Label($"{a.Holder} has it", Tinted(_small, Amber));
+                else if (!a.Mine && GUILayout.Button(new GUIContent("Work on", "Make this the assembly you build on; yours is left where it is"), _smallButton, GUILayout.Width(62)))
+                {
+                    var r = CoopEditorSystem.Singleton.WorkOn(a.Root);
+                    if (!r.StartsWith("working")) LunaScreenMsg.PostScreenMessage(r, 3f, ScreenMessageStyle.UPPER_CENTER);
+                }
+                GUILayout.EndHorizontal();
+            }
         }
 
         private void DrawCrew()

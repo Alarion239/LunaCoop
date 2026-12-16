@@ -49,6 +49,7 @@ namespace Server.Client
                     WarpSystem.RemoveSubspace(client.Subspace);
                     SharedWarpSystem.PlayerLeft(client);
                     CoopSaveSystem.PlayerLeft(client);
+                    CoopEditorSystem.PlayerLeft(client);
                 }
 
                 try
