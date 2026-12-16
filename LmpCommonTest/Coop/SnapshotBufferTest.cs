@@ -1,0 +1,159 @@
+using LmpCommon.Coop;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System;
+
+namespace LmpCommonTest.Coop
+{
+    [TestClass]
+    public class SnapshotBufferTest
+    {
+        private static Snapshot Linear(double ut, Vec3d p0, Vec3d v)
+        {
+            return new Snapshot { Ut = ut, Pos = p0 + v * ut, Vel = v, Rot = Quatd.Identity };
+        }
+
+        // Circular orbit-like motion: radius r, angular speed w, in the XY plane.
+        private static Snapshot Circle(double ut, double r, double w)
+        {
+            return new Snapshot
+            {
+                Ut = ut,
+                Pos = new Vec3d(r * Math.Cos(w * ut), r * Math.Sin(w * ut), 0),
+                Vel = new Vec3d(-r * w * Math.Sin(w * ut), r * w * Math.Cos(w * ut), 0),
+                Rot = Quatd.AxisAngle(new Vec3d(0, 0, 1), w * ut)
+            };
+        }
+
+        [TestMethod]
+        public void HermiteHitsEndpointsAndIsExactForConstantVelocity()
+        {
+            var b = new SnapshotBuffer();
+            var v = new Vec3d(100, -20, 5);
+            b.Add(Linear(0, Vec3d.Zero, v));
+            b.Add(Linear(0.04, Vec3d.Zero, v));
+            Assert.IsTrue(b.TrySample(0, out var s0, out _));
+            Assert.AreEqual(0, Vec3d.Distance(s0.Pos, Vec3d.Zero), 1e-9);
+            b.TrySample(0.02, out var mid, out var kind);
+            Assert.AreEqual(SampleKind.Interpolated, kind);
+            Assert.AreEqual(0, Vec3d.Distance(mid.Pos, v * 0.02), 1e-6);
+            Assert.AreEqual(0, Vec3d.Distance(mid.Vel, v), 1e-6);
+        }
+
+        [TestMethod]
+        public void OrbitalSpeedInterpolatesWithinOneMetre()
+        {
+            // 700 km radius, 2.3 km/s, sampled at 25 Hz.
+            const double r = 700000, w = 2300.0 / r;
+            var b = new SnapshotBuffer();
+            for (var i = 0; i <= 10; i++) b.Add(Circle(i * 0.04, r, w));
+            var worst = 0.0;
+            for (var t = 0.0; t <= 0.4; t += 0.0013)
+            {
+                b.TrySample(t, out var s, out _);
+                worst = Math.Max(worst, Vec3d.Distance(s.Pos, Circle(t, r, w).Pos));
+            }
+            Assert.IsTrue(worst < 1.0, $"worst error {worst} m");
+        }
+
+        [TestMethod]
+        public void ExtrapolatesAtMostTwoHundredMillisecondsThenHolds()
+        {
+            var b = new SnapshotBuffer();
+            var v = new Vec3d(10, 0, 0);
+            b.Add(Linear(0, Vec3d.Zero, v));
+            b.Add(Linear(0.1, Vec3d.Zero, v));
+            b.TrySample(0.2, out var e, out var kind);
+            Assert.AreEqual(SampleKind.Extrapolated, kind);
+            Assert.AreEqual(2.0, e.Pos.X, 1e-9);
+            b.TrySample(5, out var h, out kind);
+            Assert.AreEqual(SampleKind.Held, kind);
+            Assert.AreEqual(3.0, h.Pos.X, 1e-9); // 0.1 + 0.2 s of motion
+        }
+
+        [TestMethod]
+        public void OutOfOrderSamplesAreSortedAndDuplicatesDropped()
+        {
+            var b = new SnapshotBuffer();
+            var v = new Vec3d(1, 0, 0);
+            b.Add(Linear(0.2, Vec3d.Zero, v));
+            b.Add(Linear(0.0, Vec3d.Zero, v));
+            b.Add(Linear(0.1, Vec3d.Zero, v));
+            Assert.IsFalse(b.Add(Linear(0.1, Vec3d.Zero, v)));
+            Assert.AreEqual(3, b.Count);
+            Assert.AreEqual(0.0, b.Oldest.Ut);
+            Assert.AreEqual(0.2, b.Newest.Ut);
+            b.TrySample(0.15, out var s, out _);
+            Assert.AreEqual(0.15, s.Pos.X, 1e-9);
+        }
+
+        [TestMethod]
+        public void TrimKeepsSegmentStart()
+        {
+            var b = new SnapshotBuffer();
+            for (var i = 0; i < 10; i++) b.Add(Linear(i, Vec3d.Zero, new Vec3d(1, 0, 0)));
+            b.Trim(4.5);
+            Assert.AreEqual(4, b.Oldest.Ut);
+            b.TrySample(4.5, out var s, out var kind);
+            Assert.AreEqual(SampleKind.Interpolated, kind);
+            Assert.AreEqual(4.5, s.Pos.X, 1e-9);
+        }
+
+        [TestMethod]
+        public void SlerpTakesShortestPathAndRotationInterpolates()
+        {
+            var a = Quatd.AxisAngle(new Vec3d(0, 0, 1), 0);
+            var b = Quatd.AxisAngle(new Vec3d(0, 0, 1), Math.PI / 2);
+            var negB = new Quatd(-b.X, -b.Y, -b.Z, -b.W);
+            var m1 = Quatd.Slerp(a, b, 0.5);
+            var m2 = Quatd.Slerp(a, negB, 0.5);
+            Assert.AreEqual(45, Quatd.AngleDeg(a, m1), 1e-6);
+            Assert.AreEqual(45, Quatd.AngleDeg(a, m2), 1e-6);
+        }
+
+        [TestMethod]
+        public void ExtrapolationIntegratesAngularVelocity()
+        {
+            var s = new Snapshot { Ut = 0, Rot = Quatd.Identity, AngVel = new Vec3d(0, 0, Math.PI) };
+            var e = SnapshotBuffer.Extrapolate(s, 0.1);
+            Assert.AreEqual(18, Quatd.AngleDeg(Quatd.Identity, e.Rot), 1e-6);
+        }
+    }
+
+    [TestClass]
+    public class DelayEstimatorTest
+    {
+        [TestMethod]
+        public void ConvergesToMeanPlusTwoDeviationsPlusInterval()
+        {
+            var est = new DelayEstimator { SendInterval = 0.04 };
+            var rnd = new Random(1);
+            for (var i = 0; i < 2000; i++) est.AddSample(0.06 + (rnd.NextDouble() - 0.5) * 0.04);
+            Assert.AreEqual(0.06, est.MeanLag, 0.005);
+            var expected = est.MeanLag + 2 * est.LagDeviation + 0.04;
+            Assert.AreEqual(expected, est.Target, 1e-9);
+            Assert.IsTrue(est.Target > 0.1 && est.Target < 0.14, $"target {est.Target}");
+        }
+
+        [TestMethod]
+        public void DelaySlewsSlowly()
+        {
+            var est = new DelayEstimator { SendInterval = 0.04, SlewPerSecond = 0.1 };
+            est.AddSample(0.05);
+            var start = est.Delay;
+            for (var i = 0; i < 200; i++) est.AddSample(0.5);
+            est.Update(0.1);
+            Assert.AreEqual(start + 0.01, est.Delay, 1e-9);
+        }
+
+        [TestMethod]
+        public void DelayIsClamped()
+        {
+            var est = new DelayEstimator();
+            est.AddSample(-5);
+            Assert.AreEqual(est.MinDelay, est.Delay, 1e-9);
+            est.Reset();
+            est.AddSample(50);
+            Assert.AreEqual(est.MaxDelay, est.Delay, 1e-9);
+        }
+    }
+}
