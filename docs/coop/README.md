@@ -92,7 +92,7 @@ the craft library, screenshots and the admin tools.
 
 The VAB and the SPH each hold **one shared build** on the server. Whoever walks in sees it, and every change either
 player makes shows up on the other's screen within a moment: parts added, moved, removed, symmetry, fuel and
-part settings, staging, the craft's name.
+part settings, staging, the craft's name, and who sits where.
 
 - **Walk in together.** The first player to enter an empty VAB shares whatever craft their editor opened with.
   Later arrivals get the shared build instead of their own (save your craft first if you want to keep it).
@@ -107,6 +107,8 @@ part settings, staging, the craft's name.
   to them. **Work on** starts a fresh undo history.
 - **Load** puts a saved craft into the shared build in place of the assembly you work on; **New** clears it.
   The other assemblies stay. **Save** saves your craft to your own craft list.
+- **Crew** is shared too: the kerbals in each pod are the same in both games (crew tab, mass, Δv), and whoever
+  presses Launch flies with them. A pod you add gets its crew from your game; your friend can change it.
 - **Launch** launches the assembly you work on. The build stays as it was for the next launch.
 - **Revert to VAB** brings you back to the shared build working on the rocket you launched: if it came from the
   build, you are back on that assembly (with any changes your friend made meanwhile); if it didn't, it joins the
@@ -157,9 +159,8 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
   thrust on that game); the other player's ship is saved wherever it is.
 - The server keeps the last 5 quicksaves and the last 10 launch saves; named saves are kept until you delete
   them from `Universe/CoopSaves` on the server.
-- In the shared VAB/SPH the crew isn't shared: each game fills the pod with its own default crew, and the one who
-  presses Launch picks who flies (so the Δv shown can differ by a kerbal's mass). Only the build's main craft has
-  a name; other assemblies are listed by their top part (e.g. "Mk1 Command Pod · 21 parts").
+- In the shared VAB/SPH only the build's main craft has a name; other assemblies are listed by their top part
+  (e.g. "Mk1 Command Pod · 21 parts").
 - Both players must run the same LunaCoop build.
 
 ## Server notes
@@ -178,8 +179,9 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
 - Editor harness: `editor vab|sph|exit`, then `ed.status`, `ed.ids`, `ed.add <part> <parentId|root> [node] [node]`,
   `ed.loose <part> x y z`, `ed.join <looseRoot> <target>`, `ed.pick <id>`, `ed.move held x y z`, `ed.drop`,
   `ed.delete`, `ed.fuel <id> <res> <amount>`, `ed.workon <id>`, `ed.undo`, `ed.redo`, `ed.load <craft path>`,
-  `ed.name`, `ed.launch`. The status file's `build=` line compares this game's parts with the shared build
-  (`local=<hash> doc=<hash>`). `~/KSP-test/scenario-editor.sh` runs the two-game checks. Design notes:
+  `ed.name`, `ed.launch`, `ed.crew <id> <seat> <First_Kerman|auto|->`, `ed.manifest`. The status file's `build=`
+  line compares this game's parts with the shared build (`local=<hash> doc=<hash>`), its `crew=` line the seats.
+  `~/KSP-test/scenario-editor.sh` and `scenario-crew.sh` run the two-game checks (`FAC=sph` for the SPH). Design notes:
   [editor-design.md](editor-design.md).
 - The test server is a Debug build, so `Config/DebugSettings.xml` (`MinSimulatedLatencyMs`,
   `MaxSimulatedRandomLatencyMs`, `SimulatedLossChance`) simulates a bad network.

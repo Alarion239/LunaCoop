@@ -152,6 +152,51 @@ namespace LmpClient.Systems.Coop
                         result = $"{a[1]}={res.amount}";
                         return true;
                     }
+                case "ed.crew":
+                    {
+                        // ed.crew <id> <seat> <First_Kerman|auto|->: what dragging a kerbal in the crew tab does.
+                        var part = Find(a[0]);
+                        if (part == null) { result = "no such part"; return true; }
+                        var seat = int.Parse(a[1], inv);
+                        var dialog = KSP.UI.CrewAssignmentDialog.Instance;
+                        var manifest = (dialog != null ? dialog.GetManifest() : null) ?? ShipConstruction.ShipManifest;
+                        var pcm = manifest?.GetCrewableParts().FirstOrDefault(p => p.PartID == part.craftID || p.PartID == part.persistentId);
+                        if (pcm == null) { result = "no crew seats in that part"; return true; }
+                        var roster = HighLogic.CurrentGame.CrewRoster;
+                        var name = "empty";
+                        var k = a[2] == "-" ? null : a[2] == "auto"
+                            ? roster.Crew.FirstOrDefault(c => c.rosterStatus == ProtoCrewMember.RosterStatus.Available && !manifest.Contains(c))
+                            : roster[a[2].Replace('_', ' ')];
+                        if (a[2] != "-" && k == null) { result = "no such kerbal available"; return true; }
+                        pcm.RemoveCrewFromSeat(seat);
+                        if (k != null)
+                        {
+                            manifest.RemoveCrewMember(k.name);
+                            pcm.AddCrewToSeat(k, seat);
+                            name = k.name;
+                        }
+                        ShipConstruction.ShipManifest = manifest;
+                        dialog?.RefreshCrewLists(manifest, false, EditorLogic.fetch.editorScreen == EditorScreen.Crew);
+                        GameEvents.onEditorShipCrewModified.Fire(manifest);
+                        result = $"seat {seat} of {part.persistentId}: {name.Replace(' ', '_')}";
+                        return true;
+                    }
+                case "ed.manifest":
+                    {
+                        // The crew Launch takes (ShipConstruction.ShipManifest), by persistent id.
+                        var manifest = ShipConstruction.ShipManifest;
+                        if (manifest == null) { result = "no manifest"; return true; }
+                        var sb = new StringBuilder();
+                        foreach (var pcm in manifest.GetCrewableParts())
+                        {
+                            var part = EditorLogic.fetch.ship.parts.Find(p => p.craftID == pcm.PartID) ?? EditorLogic.fetch.ship.parts.Find(p => p.persistentId == pcm.PartID);
+                            if (part == null) continue;
+                            sb.Append(part.persistentId).Append(":[")
+                                .Append(string.Join(",", pcm.GetPartCrew().Select(k => k != null ? k.name.Replace(' ', '_') : "-").ToArray())).Append("] ");
+                        }
+                        result = sb.ToString().TrimEnd();
+                        return true;
+                    }
                 case "ed.workon":
                     {
                         var part = Find(a[0]);

@@ -144,7 +144,12 @@ code, and it has unit tests.
   large craft, and any part action windows on it close.
 - **Two players changing the same field of the same part at once** (for example both dragging one fuel slider): the
   last one wins.
-- **Crew assignment is per player.** Each game picks its own crew when it launches.
+- **Crew is shared per part.** The build carries a crew map (persistentId → kerbal per seat, `CREW` line in the save).
+  A commit carries only the parts whose seats changed, and the server merges it, so two players seating kerbals in
+  different pods at once both keep theirs; the same pod at once: the last one wins. A pod placed in one game gets
+  its crew from that game; the other game waits 3 s before deciding one it didn't place. After a rebuild KSP refills
+  the seats with its default crew, and the shared crew is laid back over it a few frames later. A kerbal the other
+  game doesn't have available is left out.
 - **Struts and fuel lines can't join two assemblies.** As in stock, they work only within one assembly. Their target
   is stored by `persistentId`, so they find the same part in every game.
 - **Undoing an attach removes the attached parts**, as in stock (they were loose before, and the undo step only knows

@@ -350,6 +350,8 @@ namespace LmpCommon.Coop
         public uint NewMain;
         /// <summary>New ship name, or null to keep it.</summary>
         public string ShipName;
+        /// <summary>New seats for some parts (see <see cref="EditorCrew"/>), merged into the build's crew; null for none.</summary>
+        public string Crew;
     }
 
     public sealed class EditorApplyResult
@@ -374,6 +376,8 @@ namespace LmpCommon.Coop
         public readonly Dictionary<uint, string> Holds = new Dictionary<uint, string>();
         public uint MainRoot;
         public string ShipName = string.Empty;
+        /// <summary>Who sits where, by part (see <see cref="EditorCrew"/>).</summary>
+        public string Crew = string.Empty;
         public long Rev;
 
         private Dictionary<uint, uint> _parent;
@@ -384,6 +388,7 @@ namespace LmpCommon.Coop
             Holds.Clear();
             MainRoot = 0;
             ShipName = string.Empty;
+            Crew = string.Empty;
             _parent = null;
         }
 
@@ -515,6 +520,7 @@ namespace LmpCommon.Coop
             if (commit.SetMain && (MainRoot == commit.OldMain || !Parts.ContainsKey(MainRoot)))
                 MainRoot = commit.NewMain;
             if (commit.ShipName != null) ShipName = commit.ShipName;
+            if (commit.Crew != null) Crew = EditorCrew.Merge(Crew, EditorCrew.Parse(commit.Crew), Parts.ContainsKey);
             Tidy();
             Rev++;
             return result;
@@ -523,7 +529,7 @@ namespace LmpCommon.Coop
         /// <summary>A copy sharing the records with this one (records are replaced, never changed in place).</summary>
         public EditorDoc Fork()
         {
-            var d = new EditorDoc { MainRoot = MainRoot, ShipName = ShipName, Rev = Rev };
+            var d = new EditorDoc { MainRoot = MainRoot, ShipName = ShipName, Crew = Crew, Rev = Rev };
             foreach (var kv in Parts) d.Parts[kv.Key] = kv.Value;
             foreach (var kv in Holds) d.Holds[kv.Key] = kv.Value;
             return d;
@@ -545,6 +551,7 @@ namespace LmpCommon.Coop
             if (commit.SetMain && (MainRoot == commit.OldMain || !Parts.ContainsKey(MainRoot)))
                 MainRoot = commit.NewMain;
             if (commit.ShipName != null) ShipName = commit.ShipName;
+            if (commit.Crew != null) Crew = EditorCrew.Merge(Crew, EditorCrew.Parse(commit.Crew), Parts.ContainsKey);
             Tidy();
         }
 
@@ -600,6 +607,7 @@ namespace LmpCommon.Coop
             var sb = new StringBuilder();
             sb.Append("MAIN ").Append(MainRoot.ToString(CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("NAME ").Append((ShipName ?? string.Empty).Replace('\n', ' ')).Append('\n');
+            sb.Append("CREW ").Append((Crew ?? string.Empty).Replace('\n', ' ')).Append('\n');
             foreach (var kv in Parts)
             {
                 var body = kv.Value.WriteBody();
@@ -623,6 +631,8 @@ namespace LmpCommon.Coop
                     uint.TryParse(line.Substring(5), NumberStyles.Integer, CultureInfo.InvariantCulture, out doc.MainRoot);
                 else if (line.StartsWith("NAME "))
                     doc.ShipName = line.Substring(5);
+                else if (line.StartsWith("CREW "))
+                    doc.Crew = line.Substring(5);
                 else if (line.StartsWith("PART "))
                 {
                     var f = line.Split(' ');

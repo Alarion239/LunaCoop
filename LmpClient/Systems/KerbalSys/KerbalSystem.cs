@@ -223,9 +223,24 @@ namespace LmpClient.Systems.KerbalSys
         {
             if (CrewAssignmentDialog.Instance != null)
             {
-                CrewAssignmentDialog.Instance.RefreshCrewLists(CrewAssignmentDialog.Instance.GetManifest(), false, true);
-                CrewAssignmentDialog.Instance.ButtonClear();
-                CrewAssignmentDialog.Instance.ButtonFill();
+                var manifest = CrewAssignmentDialog.Instance.GetManifest();
+                if (Coop.CoopEditorSystem.Active && Coop.CoopEditorSystem.Singleton.Joined && manifest != null)
+                {
+                    // LunaCoop: in the shared VAB/SPH the crew is shared, so don't refill it with the default crew (Clear +
+                    // Fill below would throw away both players' choice on every kerbal update). Only take out kerbals who
+                    // are no longer free, e.g. launched by the other player; the crew sync passes that on.
+                    foreach (var kerbal in manifest.GetAllCrew(false))
+                        if (kerbal != null && kerbal.rosterStatus != ProtoCrewMember.RosterStatus.Available)
+                            manifest.RemoveCrewMember(kerbal.name);
+                    CrewAssignmentDialog.Instance.RefreshCrewLists(manifest, false, true);
+                    ShipConstruction.ShipManifest = manifest;
+                }
+                else
+                {
+                    CrewAssignmentDialog.Instance.RefreshCrewLists(manifest, false, true);
+                    CrewAssignmentDialog.Instance.ButtonClear();
+                    CrewAssignmentDialog.Instance.ButtonFill();
+                }
             }
 
             if (AstronautComplex != null)

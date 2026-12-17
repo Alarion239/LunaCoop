@@ -189,6 +189,55 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void CrewRoundTripsAndMerges()
+        {
+            var crew = new System.Collections.Generic.Dictionary<uint, string[]>
+            {
+                [30] = new[] { "Valentina Kerman", "", "Bill Kerman" },
+                [7] = new[] { "" },
+            };
+            var text = EditorCrew.Format(crew);
+            Assert.IsFalse(text.Contains("\n"));
+            var back = EditorCrew.Parse(text);
+            Assert.AreEqual(2, back.Count);
+            Assert.IsTrue(EditorCrew.SameSeats(crew[30], back[30]));
+            Assert.IsTrue(EditorCrew.SameSeats(crew[7], back[7]));
+
+            // One player's change replaces only its parts' seats; parts that are gone drop out.
+            var merged = EditorCrew.Parse(EditorCrew.Merge(text,
+                new System.Collections.Generic.Dictionary<uint, string[]> { [7] = new[] { "Jebediah Kerman" }, [8] = new[] { "Bob Kerman" } },
+                id => id != 30));
+            Assert.AreEqual(2, merged.Count);
+            Assert.AreEqual("Jebediah Kerman", merged[7][0]);
+            Assert.AreEqual("Bob Kerman", merged[8][0]);
+            Assert.AreEqual(0, EditorCrew.Parse(string.Empty).Count);
+
+            // Crew-only commits (no part changes) are accepted; each carries only its parts and is merged, so two
+            // players seating kerbals in different pods at once both keep theirs. Parts not in the build drop out.
+            var doc = new EditorDoc();
+            doc.Apply(Commit(Create(1, Tank(1)), Create(2, Tank(2))), "A");
+            var c = Commit();
+            c.Crew = EditorCrew.Format(new System.Collections.Generic.Dictionary<uint, string[]> { [1] = new[] { "Jebediah Kerman" }, [99] = new[] { "Nobody" } });
+            Assert.IsTrue(doc.Apply(c, "A").Accepted);
+            var c2 = Commit();
+            c2.Crew = EditorCrew.Format(new System.Collections.Generic.Dictionary<uint, string[]> { [2] = new[] { "Bob Kerman" } });
+            Assert.IsTrue(doc.Apply(c2, "B").Accepted);
+            doc.Apply(Commit(), "A"); // null keeps the crew
+            var now = EditorCrew.Parse(doc.Crew);
+            Assert.AreEqual(2, now.Count);
+            Assert.AreEqual("Jebediah Kerman", now[1][0]);
+            Assert.AreEqual("Bob Kerman", now[2][0]);
+
+            // Both players put Bob in a pod at once: the later commit gets him, the other seat is emptied.
+            var c3 = Commit();
+            c3.Crew = EditorCrew.Format(new System.Collections.Generic.Dictionary<uint, string[]> { [1] = new[] { "Bob Kerman" } });
+            doc.Apply(c3, "A");
+            now = EditorCrew.Parse(doc.Crew);
+            Assert.AreEqual("Bob Kerman", now[1][0]);
+            Assert.AreEqual(string.Empty, now[2][0]);
+        }
+
+        [TestMethod]
         public void SaveLoadRoundTrip()
         {
             var doc = new EditorDoc();
@@ -196,10 +245,12 @@ namespace LmpCommonTest.Coop
             c.SetMain = true;
             c.NewMain = 1;
             c.ShipName = "Kerbal X";
+            c.Crew = EditorCrew.Format(new System.Collections.Generic.Dictionary<uint, string[]> { [1] = new[] { "Bob Kerman" } });
             doc.Apply(c, "A");
             var copy = EditorDoc.Load(doc.Save());
             Assert.AreEqual(1u, copy.MainRoot);
             Assert.AreEqual("Kerbal X", copy.ShipName);
+            Assert.AreEqual(doc.Crew, copy.Crew);
             Assert.AreEqual(doc.RecordText(1), copy.RecordText(1));
             Assert.AreEqual(doc.RecordText(2), copy.RecordText(2));
         }

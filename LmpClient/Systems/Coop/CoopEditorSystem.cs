@@ -22,7 +22,7 @@ namespace LmpClient.Systems.Coop
     /// game works on one assembly (its EditorLogic.ship); the other assemblies are loose parts. A part someone is
     /// holding follows their cursor in the other games and can't be touched there. See docs/coop/editor-design.md.
     /// </summary>
-    public class CoopEditorSystem : System<CoopEditorSystem>
+    public partial class CoopEditorSystem : System<CoopEditorSystem>
     {
         public override string SystemName { get; } = nameof(CoopEditorSystem);
 
@@ -69,7 +69,8 @@ namespace LmpClient.Systems.Coop
             public long Rev;
             public string Player, Text, ShipName;
             public uint MainRoot;
-            public bool HasShipName;
+            public bool HasShipName, HasCrew;
+            public string Crew;
             public EditorOp[] Ops;
             public Dictionary<uint, string> Holds;
             public uint PoseId;
@@ -94,6 +95,8 @@ namespace LmpClient.Systems.Coop
                 MainRoot = d.MainRoot;
                 HasShipName = d.HasShipName;
                 ShipName = d.ShipName;
+                HasCrew = d.HasCrew;
+                Crew = d.Crew;
                 Ops = new EditorOp[d.OpCount];
                 Array.Copy(d.Ops, Ops, d.OpCount);
                 Holds = new Dictionary<uint, string>();
@@ -208,6 +211,7 @@ namespace LmpClient.Systems.Coop
             _myHold = 0;
             _changed = false;
             _applying = false;
+            ResetCrew();
             while (_incoming.TryDequeue(out _)) { }
         }
 
@@ -279,6 +283,8 @@ namespace LmpClient.Systems.Coop
             d.SetMain = false;
             d.HasShipName = false;
             d.ShipName = string.Empty;
+            d.HasCrew = false;
+            d.Crew = string.Empty;
             d.OpCount = 0;
             d.HoldCount = 0;
             d.ReleaseCount = 0;
@@ -338,6 +344,7 @@ namespace LmpClient.Systems.Coop
                     _dirty.UnionWith(_deferred);
                     _deferred.Clear();
                 }
+                if (_dirty.Count == 0) CrewTick();
                 if (_dirty.Count > 0 && !_applying)
                 {
                     // Our own changes go out first: the rebuild lays them over the shared build, so it can't undo them.
@@ -404,6 +411,11 @@ namespace LmpClient.Systems.Coop
             foreach (var kv in m.Holds) Shared.Holds[kv.Key] = kv.Value;
             Shared.MainRoot = m.MainRoot;
             if (m.HasShipName) Shared.ShipName = m.ShipName ?? string.Empty;
+            if (m.HasCrew && (m.Crew ?? string.Empty) != Shared.Crew)
+            {
+                CrewUpdateArriving();
+                Shared.Crew = m.Crew ?? string.Empty;
+            }
             Shared.Rev = m.Rev;
             foreach (var kv in m.Holds)
                 if (kv.Value != Me) Others.Add(kv.Value);
@@ -411,6 +423,7 @@ namespace LmpClient.Systems.Coop
 
         private void OnSnapshot(Msg m)
         {
+            ResetCrew();
             Shared.Clear();
             foreach (var op in m.Ops) Shared.ApplyOp(op);
             ApplyHeader(m);
@@ -497,6 +510,7 @@ namespace LmpClient.Systems.Coop
         /// <summary>The server applied our commit: parts it touched are ours no more; rebuild those someone else changed meanwhile.</summary>
         private void Confirm(int commitId)
         {
+            ConfirmCrew(commitId);
             _unconfirmed.RemoveAll(c => c.CommitId == commitId);
             if (!_commitParts.TryGetValue(commitId, out var ids)) return;
             _commitParts.Remove(commitId);
@@ -512,6 +526,7 @@ namespace LmpClient.Systems.Coop
         private void OnReject(Msg m)
         {
             _rejects++;
+            ConfirmCrew(m.CommitId);
             LunaLog.Log($"[Coop] Editor: commit {m.CommitId} refused: {m.Text}");
             foreach (var op in m.Ops)
             {
@@ -630,6 +645,7 @@ namespace LmpClient.Systems.Coop
                 else
                 {
                     ops.Add(new EditorOp(EditorOpKind.Create, id, rec.WriteBody()));
+                    _placedHere.Add(id);
                 }
                 _known[id] = rec;
                 _scope[id] = kv.Value.Scope;
@@ -1069,6 +1085,7 @@ namespace LmpClient.Systems.Coop
             // Parts finish starting over the next frames; take their state as the new base then, without sending it.
             _quietUntilFrame = Time.frameCount + 6;
             _rebaseFrame = Time.frameCount + 5;
+            ScheduleCrewApply(6, refill: true); // KSP refilled the seats with its default crew: put the shared crew back
             _changed = false;
             Stats = $"rebuild {watch.ElapsedMilliseconds} ms, {Shared.Parts.Count} parts";
         }
@@ -1328,7 +1345,12 @@ namespace LmpClient.Systems.Coop
             if (!CoopDev.CoopDevSystem.HarnessOn || Time.realtimeSinceStartup - _lastStatus < 0.5f) return;
             _lastStatus = Time.realtimeSinceStartup;
             var text = Status();
-            lock (CoopDev.CoopDevSystem.Extra) CoopDev.CoopDevSystem.Extra["build"] = text;
+            var crew = Joined ? CrewStatus() : string.Empty;
+            lock (CoopDev.CoopDevSystem.Extra)
+            {
+                CoopDev.CoopDevSystem.Extra["build"] = text;
+                CoopDev.CoopDevSystem.Extra["crew"] = crew;
+            }
         }
 
         private static string Name(int facility) => facility == 1 ? "SPH" : "VAB";

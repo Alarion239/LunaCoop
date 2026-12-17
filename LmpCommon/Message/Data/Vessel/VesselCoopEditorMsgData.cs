@@ -13,7 +13,7 @@ namespace LmpCommon.Message.Data.Vessel
         /// <summary>Client: I left the building (Text: why, e.g. "launched Kerbal X").</summary>
         Leave = 1,
         /// <summary>Client: a change (CommitId, Ops, Holds = picked up, Releases = put down, SetMain/OldMain/MainRoot, ShipName).</summary>
-        Commit = 2,
+        Commit = 2, // plus HasCrew/Crew: a new crew assignment
         /// <summary>Client and server, unreliable: where a held subtree is now (PoseId, position, rotation; Player on relay).</summary>
         Pose = 3,
         /// <summary>Server: the whole shared build (Ops = Create for every part, Holds, MainRoot, ShipName, Rev).</summary>
@@ -46,6 +46,9 @@ namespace LmpCommon.Message.Data.Vessel
         public bool SetMain;
         public bool HasShipName;
         public string ShipName = string.Empty;
+        /// <summary>Client: a new crew assignment (Crew); server: always set, the build's crew.</summary>
+        public bool HasCrew;
+        public string Crew = string.Empty;
 
         public int OpCount;
         public EditorOp[] Ops = new EditorOp[0];
@@ -85,6 +88,8 @@ namespace LmpCommon.Message.Data.Vessel
             lidgrenMsg.Write(SetMain);
             lidgrenMsg.Write(HasShipName);
             lidgrenMsg.Write(ShipName ?? string.Empty);
+            lidgrenMsg.Write(HasCrew);
+            lidgrenMsg.Write(Crew ?? string.Empty);
             lidgrenMsg.Write(OpCount);
             for (var i = 0; i < OpCount; i++)
             {
@@ -125,6 +130,8 @@ namespace LmpCommon.Message.Data.Vessel
             SetMain = lidgrenMsg.ReadBoolean();
             HasShipName = lidgrenMsg.ReadBoolean();
             ShipName = lidgrenMsg.ReadString();
+            HasCrew = lidgrenMsg.ReadBoolean();
+            Crew = lidgrenMsg.ReadString();
             OpCount = lidgrenMsg.ReadInt32();
             if (Ops.Length < OpCount) Ops = new EditorOp[OpCount];
             for (var i = 0; i < OpCount; i++)
@@ -150,8 +157,8 @@ namespace LmpCommon.Message.Data.Vessel
         {
             var size = base.InternalGetMessageSize() + sizeof(int) * 2 + (Player ?? string.Empty).GetByteCount();
             if (IsPose) return size + sizeof(uint) + sizeof(float) * 7;
-            size += sizeof(int) + sizeof(long) + (Text ?? string.Empty).GetByteCount() + sizeof(uint) * 2 + sizeof(bool) * 2
-                    + (ShipName ?? string.Empty).GetByteCount() + sizeof(int) * 3;
+            size += sizeof(int) + sizeof(long) + (Text ?? string.Empty).GetByteCount() + sizeof(uint) * 2 + sizeof(bool) * 3
+                    + (ShipName ?? string.Empty).GetByteCount() + (Crew ?? string.Empty).GetByteCount() + sizeof(int) * 3;
             for (var i = 0; i < OpCount; i++)
                 size += sizeof(int) + sizeof(uint) + (Ops[i].Text ?? string.Empty).GetByteCount();
             for (var i = 0; i < HoldCount; i++)
