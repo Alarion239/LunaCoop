@@ -45,6 +45,8 @@ Port forwarding and playit.gg work exactly as with LMP (UDP, default port 8800).
 
 ## Playing
 
+First session: [playtest.md](playtest.md) is an hour-long checklist that covers everything below.
+
 The **LunaCoop** window opens by itself once you join a co-op server and takes the place of Luna Multiplayer's own
 window. It sits at the top right; drag it anywhere. The toolbar button (or the window's close button) hides and shows
 it, and the **-** button folds it down to the essentials. It shows only what matters where you are:
