@@ -78,6 +78,30 @@ The **-** button folds it down to the essentials, and the **Co-op** button in LM
 - **Link** (bottom line) shows your ping and how much smoothing is applied; **more** shows how far behind each
   replayed ship is drawn and how it is projected to the present.
 
+## Building together
+
+The VAB and the SPH each hold **one shared build** on the server. Whoever walks in sees it, and every change either
+player makes shows up on the other's screen within a moment: parts added, moved, removed, symmetry, fuel and
+part settings, staging, the craft's name.
+
+- **Walk in together.** The first player to enter an empty VAB shares whatever craft their editor opened with.
+  Later arrivals get the shared build instead of their own (save your craft first if you want to keep it).
+  The LunaCoop window says "Building with Anita".
+- **Pick up, put down.** A part (or a stack) in your hand is yours until you put it down: the other player sees it
+  as an amber see-through copy with your name, following your mouse, and can't grab it or attach to it.
+- **Several assemblies.** Drop a part in empty space, as in stock KSP, to start another assembly next to the craft,
+  e.g. an upper stage while your friend works on the booster. The LunaCoop window lists the assemblies; press
+  **Work on** to make one your craft for editing (staging, symmetry, the part list's numbers then apply to it).
+  To join two, work on one, pick up the other and attach it as you would any part.
+- **Undo** (Ctrl+Z) steps back through what you have seen, your friend's changes included, and sends the result
+  to them. **Work on** starts a fresh undo history.
+- **Load** puts a saved craft into the shared build in place of the assembly you work on; **New** clears it.
+  The other assemblies stay. **Save** saves your craft to your own craft list.
+- **Launch** launches the assembly you work on. The build stays as it was for the next launch.
+- The build is kept on the server (`Universe/CoopEditor`), so it is still there tomorrow.
+- **Rough edges.** Undoing an attach removes the attached parts, as in stock (Redo brings them back). While you hold
+  a part, your friend's changes to it wait until you put it down. The VAB has had a full two-game test, the SPH a short one.
+
 ## How it works (short)
 
 - Pilot sends 25 snapshots/s of the vessel in the body-fixed frame (unreliable UDP; newest wins).
@@ -135,5 +159,11 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
 - Test harness: create `GameData/LunaMultiplayer/Data/coop-dev.txt` (add `autoconnect` to join automatically). The
   game then reads commands from `coop-cmd.txt` and writes `coop-status.txt`, and `track <sec>` logs positions for
   error analysis. Without that file the harness is inactive.
+- Editor harness: `editor vab|sph|exit`, then `ed.status`, `ed.ids`, `ed.add <part> <parentId|root> [node] [node]`,
+  `ed.loose <part> x y z`, `ed.join <looseRoot> <target>`, `ed.pick <id>`, `ed.move held x y z`, `ed.drop`,
+  `ed.delete`, `ed.fuel <id> <res> <amount>`, `ed.workon <id>`, `ed.undo`, `ed.redo`, `ed.load <craft path>`,
+  `ed.name`, `ed.launch`. The status file's `build=` line compares this game's parts with the shared build
+  (`local=<hash> doc=<hash>`). `~/KSP-test/scenario-editor.sh` runs the two-game checks. Design notes:
+  [editor-design.md](editor-design.md).
 - The test server is a Debug build, so `Config/DebugSettings.xml` (`MinSimulatedLatencyMs`,
   `MaxSimulatedRandomLatencyMs`, `SimulatedLossChance`) simulates a bad network.
