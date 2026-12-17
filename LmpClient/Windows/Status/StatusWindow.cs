@@ -18,7 +18,9 @@ namespace LmpClient.Windows.Status
 
         #region Public
 
+        // In co-op the LunaCoop window replaces this one; its "LMP" button brings this one back.
         public override bool Display => SettingsSystem.CurrentSettings.DisclaimerAccepted && MainSystem.ToolbarShowGui &&
+                                        (!SharedWarpController.Active || Coop.CoopWindow.ShowClassic) &&
                                         MainSystem.NetworkState >= ClientState.Running && HighLogic.LoadedScene >= GameScenes.SPACECENTER;
 
         public bool ColorEventHandled { get; set; } = true;

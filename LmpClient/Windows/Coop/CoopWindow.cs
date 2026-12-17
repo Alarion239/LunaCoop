@@ -1,11 +1,15 @@
+using KSP.UI.Screens;
 using LmpClient.Base;
 using LmpClient.Network;
+using LmpClient.Systems.Chat;
 using LmpClient.Systems.Coop;
 using LmpClient.Systems.Lock;
 using LmpClient.Systems.SettingsSys;
 using LmpClient.Systems.Status;
 using LmpClient.Systems.VesselSwitcherSys;
 using LmpClient.Systems.Warp;
+using LmpClient.Windows.Chat;
+using LmpClient.Windows.Options;
 using LmpCommon.Enums;
 using LmpCommon.Message.Data.Vessel;
 using System;
@@ -17,8 +21,10 @@ using UnityEngine;
 namespace LmpClient.Windows.Coop
 {
     /// <summary>
-    /// LunaCoop window: shared time, who flies the current ship, take/hand over the controls, the crew (with a Join
-    /// button to hop onto another player's ship) and link quality. The pilot's throttle, SAS, staging and engines show
+    /// LunaCoop window, in co-op in place of Luna Multiplayer's own, showing only what matters in the scene you are in:
+    /// in flight the shared time, who flies your ship with take/hand over the controls, the others elsewhere (Join hops
+    /// onto their ship), saves and the link; in the VAB/SPH who builds with you and the assemblies; at the Space Center
+    /// and the Tracking Station the time, the players, saves and the link. The pilot's throttle, SAS, staging and engines show
     /// on the copilot's own KSP gauges, so the window stays small.
     /// Shown automatically when the server runs in shared (co-op) mode; the "-" button folds it to the essentials.
     /// </summary>
@@ -37,7 +43,6 @@ namespace LmpClient.Windows.Coop
         private static readonly Color Line = new Color(0.33f, 0.34f, 0.36f);
         private static readonly Color Background = new Color(0.09f, 0.10f, 0.11f);
 
-        private static bool _display = true;
         private static bool _compact;
         private static bool _showNet;
         private static float _lastRefresh;
@@ -73,6 +78,15 @@ namespace LmpClient.Windows.Coop
         private static Color _netColor = Green;
         private static string _netDetails = string.Empty;
 
+        /// <summary>The sections drawn last, e.g. "time,flight,crew,saves,net,footer" (read by the test harness).</summary>
+        public static string DrawnSections { get; private set; } = string.Empty;
+        private static readonly StringBuilder Drawing = new StringBuilder();
+
+        private static void Mark(string section)
+        {
+            if (Event.current.type == EventType.Repaint) Drawing.Append(section).Append(',');
+        }
+
         /// <summary>What the window shows about the active vessel (read by the test harness).</summary>
         public static Role CurrentRole => _role;
         public static string BannerText => _bannerText;
@@ -81,14 +95,29 @@ namespace LmpClient.Windows.Coop
 
         private static readonly StringBuilder Sb = new StringBuilder();
 
+        /// <summary>
+        /// In co-op this window replaces Luna Multiplayer's own: the toolbar button and the close button show and hide
+        /// it, and a vote to go back in time always shows.
+        /// </summary>
         public override bool Display
         {
-            get => base.Display && _display && SharedWarpController.Active && MainSystem.NetworkState >= ClientState.Running &&
-                   HighLogic.LoadedScene >= GameScenes.SPACECENTER;
-            set => base.Display = _display = value;
+            get => base.Display && (MainSystem.ToolbarShowGui || CoopSaveSystem.Prompt != null) && SharedWarpController.Active &&
+                   MainSystem.NetworkState >= ClientState.Running && HighLogic.LoadedScene >= GameScenes.SPACECENTER;
+            set => base.Display = value;
+        }
+
+        /// <summary>Luna Multiplayer's own window (craft library, screenshots, admin), hidden in co-op unless asked for.</summary>
+        public static bool ShowClassic;
+
+        protected override void OnCloseButton()
+        {
+            RemoveWindowLock();
+            MainSystem.ToolbarShowGui = false; // the toolbar button brings it back
         }
 
         private static bool _autoOpened;
+        private static Guid _joinAfterEditor;
+        private static float _joinAfterEditorSince;
 
         protected override void NetworkEventHandler(ClientState data)
         {
@@ -103,6 +132,24 @@ namespace LmpClient.Windows.Coop
             {
                 _autoOpened = true;
                 Display = true;
+                MainSystem.ToolbarShowGui = true;
+            }
+            if (_joinAfterEditor != Guid.Empty && HighLogic.LoadedScene != GameScenes.EDITOR && HighLogic.LoadedScene != GameScenes.LOADING &&
+                HighLogic.LoadedScene != GameScenes.LOADINGBUFFER)
+            {
+                if (HighLogic.LoadedScene != GameScenes.SPACECENTER || MainSystem.NetworkState < ClientState.Running ||
+                    Time.realtimeSinceStartup - _joinAfterEditorSince > 15f)
+                {
+                    LunaLog.Log($"[Coop] Join after leaving the editor dropped (scene {HighLogic.LoadedScene})");
+                    _joinAfterEditor = Guid.Empty; // went somewhere else meanwhile, or the ship never showed up
+                }
+                else if (ApplicationLauncher.Ready && FlightGlobals.FindVessel(_joinAfterEditor) != null)
+                {
+                    var id = _joinAfterEditor;
+                    _joinAfterEditor = Guid.Empty;
+                    LunaLog.Log($"[Coop] Left the editor, now joining {id}");
+                    Join(id);
+                }
             }
             if (!Display || Time.realtimeSinceStartup - _lastRefresh < RefreshInterval) return;
             _lastRefresh = Time.realtimeSinceStartup;
@@ -164,33 +211,30 @@ namespace LmpClient.Windows.Coop
 
         private static void RefreshCrew()
         {
+            // Only the players the scene's own section doesn't already cover: in flight not those on your ship (the
+            // banner names them), in the VAB/SPH not those building with you. You are never listed: you know where you are.
             Crew.Clear();
             var active = HighLogic.LoadedSceneIsFlight ? FlightGlobals.ActiveVessel : null;
-            Crew.Add(new CrewRow { Name = $"{Me} (you)", Where = DescribeMe(active), Dot = _role == Role.Pilot ? Green : Blue });
+            var builders = _building ? new HashSet<string>(CoopEditorSystem.Singleton.Others) : null;
 
             foreach (var kv in StatusSystem.Singleton.PlayerStatusList.OrderBy(k => k.Key))
             {
                 var p = kv.Value;
-                if (p == null || kv.Key == Me) continue;
+                if (p == null || kv.Key == Me || (builders != null && builders.Contains(kv.Key))) continue;
                 var row = new CrewRow { Name = kv.Key, Dot = Grey };
                 var flown = FlownBy(kv.Key);
                 if (flown != null)
                 {
+                    if (flown == active) continue;
                     row.Dot = Green;
                     row.Where = $"flying {flown.vesselName}";
-                    if (flown == active)
-                        row.Where += " (with you)";
-                    else
-                    {
-                        if (active != null && flown.mainBody == active.mainBody)
-                            row.Where += $" · {Distance(Vector3d.Distance(active.GetWorldPos3D(), flown.GetWorldPos3D()))} away";
-                        row.JoinVessel = flown.id;
-                    }
+                    if (active != null && flown.mainBody == active.mainBody)
+                        row.Where += $" · {Distance(Vector3d.Distance(active.GetWorldPos3D(), flown.GetWorldPos3D()))} away";
+                    row.JoinVessel = flown.id;
                 }
                 else if (active != null && p.StatusText == SpectatingMe)
                 {
-                    row.Dot = Blue;
-                    row.Where = $"copilot on {active.vesselName}";
+                    continue;
                 }
                 else
                 {
@@ -214,19 +258,6 @@ namespace LmpClient.Windows.Coop
             var others = sys.Others.OrderBy(n => n).ToArray();
             var where = sys.Facility == 1 ? "SPH" : "VAB";
             _buildingText = others.Length > 0 ? $"Building with {string.Join(", ", others)}" : $"Shared {where} build · only you here";
-        }
-
-        private static string DescribeMe(Vessel active)
-        {
-            if (active != null)
-                return _role == Role.Pilot ? $"flying {active.vesselName}" : $"copilot on {active.vesselName}";
-            switch (HighLogic.LoadedScene)
-            {
-                case GameScenes.SPACECENTER: return "at the Space Center";
-                case GameScenes.TRACKSTATION: return "in the Tracking Station";
-                case GameScenes.EDITOR: return "building a craft";
-                default: return string.Empty;
-            }
         }
 
         /// <summary>The vessel a player flies (holds the control lock of), preferring a loaded one.</summary>
@@ -269,8 +300,11 @@ namespace LmpClient.Windows.Coop
         protected override void DrawGui()
         {
             if (!_userMoved) Place();
+            // Fit the content every frame, so the window shrinks again when a section goes away (scene change, fold).
+            WindowRect.height = WindowHeight;
             var before = WindowRect.position;
             WindowRect = FixWindowPos(GUILayout.Window(6750 + MainSystem.WindowOffset, WindowRect, DrawContent, "LunaCoop", _windowStyle, LayoutOptions));
+            _fittedHeight = WindowRect.height;
             if (Event.current.rawType == EventType.MouseDrag && WindowRect.position != before) _userMoved = true;
 
             var prompt = CoopSaveSystem.Prompt;
@@ -288,6 +322,7 @@ namespace LmpClient.Windows.Coop
         }
 
         private Rect _voteRect;
+        private float _fittedHeight = WindowHeight;
 
         private void DrawVote(int windowId)
         {
@@ -309,30 +344,48 @@ namespace LmpClient.Windows.Coop
         {
             // Paint a solid background under the content (KSP's window frame is see-through).
             if (Event.current.type == EventType.Repaint)
-                GUI.DrawTexture(new Rect(2, 18, WindowRect.width - 4, WindowRect.height - 20), Solid(Background), ScaleMode.StretchToFill, false);
+                GUI.DrawTexture(new Rect(2, 18, WindowRect.width - 4, Math.Max(WindowRect.height, _fittedHeight) - 20), Solid(Background), ScaleMode.StretchToFill, false);
             // Fold button, left of the close button.
             if (GUI.Button(new Rect(WindowRect.width - 48, 4, 20, 20), new GUIContent(_compact ? "+" : "-", _compact ? "Show everything" : "Show only the essentials"), _foldStyle))
             {
                 _compact = !_compact;
-                WindowRect.height = WindowHeight; // let the layout shrink
             }
             GUI.DragWindow(MoveRect);
 
+            // What is shown depends on where you are: only what matters there.
+            if (Event.current.type == EventType.Repaint) Drawing.Length = 0;
             GUILayout.BeginVertical();
-            DrawTime();
-            if (_inFlight) DrawFlight();
-            if (_building) DrawBuilding();
-            if (!_compact)
+            if (HighLogic.LoadedScene == GameScenes.EDITOR)
             {
-                DrawCrew();
-                DrawSaves();
-                DrawNet();
+                // Building: who builds with you and the assemblies. The clock only when someone warps (it can't be
+                // changed from here), saves not at all (they are taken in flight and at the Space Center).
+                if (_warping) DrawTime();
+                DrawBuilding(_warping);
+                if (!_compact)
+                {
+                    DrawCrew("ELSEWHERE");
+                    if (_netColor == Red) DrawNet(); // only a poor link is worth a line here
+                }
             }
+            else
+            {
+                DrawTime();
+                if (_inFlight) DrawFlight();
+                if (!_compact)
+                {
+                    DrawCrew(_inFlight ? "ELSEWHERE" : "PLAYERS");
+                    DrawSaves();
+                    DrawNet();
+                }
+            }
+            if (!_compact) DrawFooter();
             GUILayout.EndVertical();
+            if (Event.current.type == EventType.Repaint) DrawnSections = Drawing.ToString().TrimEnd(',');
         }
 
         private void DrawTime()
         {
+            Mark("time");
             GUILayout.BeginHorizontal();
             Dot(_timeColor);
             GUILayout.Label(_timeText, _strong);
@@ -346,6 +399,7 @@ namespace LmpClient.Windows.Coop
 
         private void DrawFlight()
         {
+            Mark("flight");
             Separator();
             GUILayout.BeginHorizontal();
             GUILayout.Label(_shipName, _title);
@@ -381,9 +435,15 @@ namespace LmpClient.Windows.Coop
 
         }
 
-        private void DrawBuilding()
+        private void DrawBuilding(bool separator)
         {
-            Separator();
+            Mark("build");
+            if (separator) Separator();
+            if (!_building)
+            {
+                GUILayout.Label("Joining the shared build...", _value);
+                return;
+            }
             GUILayout.Label(_buildingText, _value);
             if (Assemblies.Count <= 1 && _compact) return;
             if (Assemblies.Count <= 1)
@@ -411,10 +471,15 @@ namespace LmpClient.Windows.Coop
             }
         }
 
-        private void DrawCrew()
+        private void DrawCrew(string title)
         {
+            // In flight and in the VAB/SPH the others with you are shown above; say nothing when nobody is elsewhere.
+            if (Crew.Count == 0 && title == "ELSEWHERE") return;
+            Mark("crew");
             Separator();
-            GUILayout.Label("CREW", _section);
+            GUILayout.Label(title, _section);
+            if (Crew.Count == 0)
+                GUILayout.Label("Nobody else is here yet.", _small);
             foreach (var row in Crew)
             {
                 GUILayout.BeginHorizontal();
@@ -436,6 +501,7 @@ namespace LmpClient.Windows.Coop
 
         private void DrawSaves()
         {
+            Mark("saves");
             Separator();
             var reloading = CoopSaveSystem.ReloadStatus;
             if (reloading != null)
@@ -486,6 +552,7 @@ namespace LmpClient.Windows.Coop
 
         private void DrawNet()
         {
+            Mark("net");
             Separator();
             GUILayout.BeginHorizontal();
             Dot(_netColor);
@@ -498,9 +565,37 @@ namespace LmpClient.Windows.Coop
                 GUILayout.Label(_netDetails, _small);
         }
 
+        /// <summary>Chat, settings and disconnect: what is left of Luna Multiplayer's own window that matters in co-op.</summary>
+        private void DrawFooter()
+        {
+            Mark("footer");
+            Separator();
+            GUILayout.BeginHorizontal();
+            var unread = ChatSystem.Singleton.NewMessageReceived && !ChatWindow.Singleton.Display;
+            if (GUILayout.Button(new GUIContent(unread ? "Chat (new)" : "Chat", "Open the chat"), unread ? Tinted(_smallButton, Amber) : _smallButton))
+                ChatWindow.Singleton.Display = !ChatWindow.Singleton.Display;
+            if (GUILayout.Button(new GUIContent("Settings", "Luna Multiplayer settings"), _smallButton))
+                OptionsWindow.Singleton.Display = !OptionsWindow.Singleton.Display;
+            if (GUILayout.Button(new GUIContent(ShowClassic ? "Hide LMP" : "LMP", "Luna Multiplayer's own window: craft library, screenshots, admin"), _smallButton))
+                ShowClassic = !ShowClassic;
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button(new GUIContent("Disconnect", "Leave the server"), _smallButton))
+                MainSystem.Singleton.DisconnectFromGame();
+            GUILayout.EndHorizontal();
+        }
+
         /// <summary>Switch to another player's ship, where this game becomes its copilot.</summary>
         public static void Join(Guid vesselId)
         {
+            if (HighLogic.LoadedScene == GameScenes.EDITOR)
+            {
+                // Flying straight out of the VAB/SPH leaves its parts half torn down and KSP falls back to the Space
+                // Center; leave the editor the normal way first and carry on from there (see Update).
+                _joinAfterEditor = vesselId;
+                _joinAfterEditorSince = Time.realtimeSinceStartup;
+                HighLogic.LoadScene(GameScenes.SPACECENTER);
+                return;
+            }
             var target = FlightGlobals.FindVessel(vesselId);
             if (target == null) return;
             if (HighLogic.LoadedSceneIsFlight && target.loaded)

@@ -44,8 +44,18 @@ Port forwarding and playit.gg work exactly as with LMP (UDP, default port 8800).
 
 ## Playing
 
-The **LunaCoop** window opens by itself once you join a co-op server. It sits at the top right; drag it anywhere.
-The **-** button folds it down to the essentials, and the **Co-op** button in LMP's status window shows or hides it.
+The **LunaCoop** window opens by itself once you join a co-op server and takes the place of Luna Multiplayer's own
+window. It sits at the top right; drag it anywhere. The toolbar button (or the window's close button) hides and shows
+it, and the **-** button folds it down to the essentials. It shows only what matters where you are:
+
+| Where | What the window shows |
+|---|---|
+| Flight | shared time, your ship and who flies it (Take control / Hand controls), the players elsewhere, saves and Revert, the link |
+| VAB / SPH | who builds with you and the assemblies, the players elsewhere; the clock only while someone warps, no saves |
+| Space Center, Tracking Station | shared time, the players (Join), saves, the link |
+
+The bottom row has **Chat**, **Settings** and **Disconnect**. **LMP** brings back Luna Multiplayer's own window for
+the craft library, screenshots and the admin tools.
 
 - **Shared time** (top line) shows the shared clock and who is warping. Any player can warp, and everyone follows.
   Warp is held at 1x while any player's ship is under thrust or in atmosphere, and the window says why.
@@ -56,8 +66,8 @@ The **-** button folds it down to the essentials, and the **Co-op** button in LM
     flames show on your own KSP gauges.
   - **Take control** takes over. The handover is instant, and the ship keeps flying with no jump.
   - **Hand controls to copilot** gives them back to whoever is watching.
-- **Crew** lists everyone: what they are doing, which ship they fly and how far away it is. **Join** switches you to
-  that ship as copilot.
+- **Players** (in flight and in the VAB/SPH, **Elsewhere**) lists everyone who isn't with you: what they are doing,
+  which ship they fly and how far away it is. **Join** switches you to that ship as copilot.
 - **Different ships:** after staging, the copilot can switch to the separated stage and press **Take control**.
   From then on each game flies its own vessel and shows the other one live.
 - **Launch site:** you see the other player's rocket or kerbal at the pad (LMP hid them inside its safety bubble).
@@ -103,7 +113,7 @@ part settings, staging, the craft's name.
   build as an assembly of its own. Your friend's craft stays as it is either way.
 - The build is kept on the server (`Universe/CoopEditor`), so it is still there tomorrow.
 - **Rough edges.** Undoing an attach removes the attached parts, as in stock (Redo brings them back). While you hold
-  a part, your friend's changes to it wait until you put it down. The VAB has had a full two-game test, the SPH a short one.
+  a part, your friend's changes to it wait until you put it down. The VAB and the SPH have both had the full two-game test.
 
 ## How it works (short)
 

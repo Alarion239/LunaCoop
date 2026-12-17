@@ -335,8 +335,8 @@ namespace LmpClient.Systems.CoopDev
                             VesselSwitcherSystem.Singleton.SwitchToVessel(target);
                             return "switching to " + target.vesselName;
                         }
-                        // From KSC / tracking station: what the tracking station "Fly" button does.
-                        FlightDriver.StartAndFocusVessel(HighLogic.CurrentGame.Updated(), FlightGlobals.Vessels.IndexOf(target));
+                        // From KSC / tracking station / editor: as the window's Join does.
+                        Windows.Coop.CoopWindow.Join(target.id);
                         return "flying to " + target.vesselName;
                     }
                 case "track":
@@ -379,7 +379,7 @@ namespace LmpClient.Systems.CoopDev
                     sb.AppendLine($"spectating={VesselCommon.IsSpectating}");
                     sb.AppendLine($"editor={(HighLogic.LoadedScene == GameScenes.EDITOR ? EditorLogic.fetch?.ship?.shipName ?? "-" : "-")} saves={Coop.CoopSaveSystem.Saves.Count} vote={Coop.CoopSaveSystem.PendingVoteSaveId ?? "-"} reload={Coop.CoopSaveSystem.ReloadStatus ?? "-"} " +
                                   string.Join(" ", Coop.CoopSaveSystem.Saves.Take(6).Select(e => $"[{(LmpCommon.Message.Data.Vessel.CoopSaveKind)e.Kind}:{e.Name}:{e.Player}:{e.VesselId.ToString().Substring(0, 8)}]")));
-                    sb.AppendLine($"window=shown:{Windows.Coop.CoopWindow.Singleton.Display} role:{Windows.Coop.CoopWindow.CurrentRole} banner:{Windows.Coop.CoopWindow.BannerText}");
+                    sb.AppendLine($"window=shown:{Windows.Coop.CoopWindow.Singleton.Display} role:{Windows.Coop.CoopWindow.CurrentRole} banner:{Windows.Coop.CoopWindow.BannerText} sections:{Windows.Coop.CoopWindow.DrawnSections} lmp:{Windows.Status.StatusWindow.Singleton.Display}");
                 }
             }
 
