@@ -256,7 +256,7 @@ namespace LmpCommon.Coop
             {
                 seen.Add(e.Key);
                 if (include != null && !include(e.Key)) continue;
-                if (old.TryGetValue(e.Key, out var o) && o.IsNode == e.IsNode && o.Text == e.Text) continue;
+                if (old.TryGetValue(e.Key, out var o) && o.IsNode == e.IsNode && (o.Text == e.Text || !e.IsNode && SamePose(e.Key, o.Value, e.Value))) continue;
                 patch.AddValue(KeyMarker, e.Key);
                 if (e.IsNode) patch.Nodes.Add(e.Node);
                 else patch.AddValue(e.Name, e.Value);
@@ -265,6 +265,31 @@ namespace LmpCommon.Coop
                 if (!seen.Contains(e.Key) && (include == null || include(e.Key)))
                     patch.AddValue(DeleteMarker, e.Key);
             return patch.Values.Count == 0 && patch.Nodes.Count == 0 ? null : patch;
+        }
+
+        /// <summary>Largest difference in a position (m) or rotation (quaternion component) that isn't a change.</summary>
+        public const double PoseTolerance = 0.0005;
+
+        /// <summary>
+        /// Positions and rotations equal within <see cref="PoseTolerance"/>: rebuilding an assembly puts its parts back
+        /// a few hundredths of a millimetre off, which must not count as moving them (each game would send the other's
+        /// rounding back, forever).
+        /// </summary>
+        public static bool SamePose(string key, string a, string b)
+        {
+            if (key != "pos" && key != "rot" && key != "attRot" && key != "attRot0") return false;
+            if (a == null || b == null) return false;
+            var x = a.Split(',');
+            var y = b.Split(',');
+            if (x.Length != y.Length) return false;
+            for (var i = 0; i < x.Length; i++)
+            {
+                if (!double.TryParse(x[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var u) ||
+                    !double.TryParse(y[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ||
+                    Math.Abs(u - v) > PoseTolerance)
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>Applies a patch: replaced entries keep their place, new ones go after the other values (or nodes).</summary>
@@ -352,6 +377,8 @@ namespace LmpCommon.Coop
         public string ShipName;
         /// <summary>New seats for some parts (see <see cref="EditorCrew"/>), merged into the build's crew; null for none.</summary>
         public string Crew;
+        /// <summary>New names of assemblies other than the craft (root id -> one-element list), merged; null for none.</summary>
+        public string Names;
     }
 
     public sealed class EditorApplyResult
@@ -378,6 +405,11 @@ namespace LmpCommon.Coop
         public string ShipName = string.Empty;
         /// <summary>Who sits where, by part (see <see cref="EditorCrew"/>).</summary>
         public string Crew = string.Empty;
+        /// <summary>
+        /// Names of the other assemblies, by root part (same format as <see cref="Crew"/>, one "seat" each). The craft's
+        /// name is <see cref="ShipName"/>.
+        /// </summary>
+        public string Names = string.Empty;
         public long Rev;
 
         private Dictionary<uint, uint> _parent;
@@ -389,6 +421,7 @@ namespace LmpCommon.Coop
             MainRoot = 0;
             ShipName = string.Empty;
             Crew = string.Empty;
+            Names = string.Empty;
             _parent = null;
         }
 
@@ -521,6 +554,7 @@ namespace LmpCommon.Coop
                 MainRoot = commit.NewMain;
             if (commit.ShipName != null) ShipName = commit.ShipName;
             if (commit.Crew != null) Crew = EditorCrew.Merge(Crew, EditorCrew.Parse(commit.Crew), Parts.ContainsKey);
+            if (commit.Names != null) Names = EditorCrew.Merge(Names, EditorCrew.Parse(commit.Names), Parts.ContainsKey, unique: false);
             Tidy();
             Rev++;
             return result;
@@ -529,7 +563,7 @@ namespace LmpCommon.Coop
         /// <summary>A copy sharing the records with this one (records are replaced, never changed in place).</summary>
         public EditorDoc Fork()
         {
-            var d = new EditorDoc { MainRoot = MainRoot, ShipName = ShipName, Crew = Crew, Rev = Rev };
+            var d = new EditorDoc { MainRoot = MainRoot, ShipName = ShipName, Crew = Crew, Names = Names, Rev = Rev };
             foreach (var kv in Parts) d.Parts[kv.Key] = kv.Value;
             foreach (var kv in Holds) d.Holds[kv.Key] = kv.Value;
             return d;
@@ -552,6 +586,7 @@ namespace LmpCommon.Coop
                 MainRoot = commit.NewMain;
             if (commit.ShipName != null) ShipName = commit.ShipName;
             if (commit.Crew != null) Crew = EditorCrew.Merge(Crew, EditorCrew.Parse(commit.Crew), Parts.ContainsKey);
+            if (commit.Names != null) Names = EditorCrew.Merge(Names, EditorCrew.Parse(commit.Names), Parts.ContainsKey, unique: false);
             Tidy();
         }
 
@@ -586,6 +621,35 @@ namespace LmpCommon.Coop
             foreach (var id in stale) Holds.Remove(id);
             if (MainRoot != 0)
                 MainRoot = Parts.ContainsKey(MainRoot) ? RootOf(MainRoot) : 0;
+            TidyNames();
+        }
+
+        /// <summary>
+        /// A name follows its assembly to its current root (an assembly re-rooted, or attached under another: then the
+        /// other's name wins), and goes with it.
+        /// </summary>
+        private void TidyNames()
+        {
+            if (string.IsNullOrEmpty(Names)) return;
+            var names = EditorCrew.Parse(Names);
+            var tidy = new Dictionary<uint, string[]>();
+            foreach (var kv in names)
+            {
+                if (!Parts.ContainsKey(kv.Key) || kv.Value.Length == 0 || string.IsNullOrEmpty(kv.Value[0])) continue;
+                var root = RootOf(kv.Key);
+                if (root == MainRoot) continue; // the craft's name is ShipName
+                if (root == kv.Key || !tidy.ContainsKey(root) && !names.ContainsKey(root)) tidy[root] = kv.Value;
+            }
+            var text = EditorCrew.Format(tidy);
+            if (text != Names) Names = text;
+        }
+
+        /// <summary>The name of the assembly with this root: the craft's name for the craft; null if it has none.</summary>
+        public string NameOf(uint root)
+        {
+            if (root != 0 && root == MainRoot) return string.IsNullOrEmpty(ShipName) ? null : ShipName;
+            if (string.IsNullOrEmpty(Names)) return null;
+            return EditorCrew.Parse(Names).TryGetValue(root, out var n) && n.Length > 0 && !string.IsNullOrEmpty(n[0]) ? n[0] : null;
         }
 
         /// <summary>A player left: whatever they held stays where it was. True if they held something.</summary>
@@ -608,6 +672,7 @@ namespace LmpCommon.Coop
             sb.Append("MAIN ").Append(MainRoot.ToString(CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("NAME ").Append((ShipName ?? string.Empty).Replace('\n', ' ')).Append('\n');
             sb.Append("CREW ").Append((Crew ?? string.Empty).Replace('\n', ' ')).Append('\n');
+            sb.Append("NAMES ").Append((Names ?? string.Empty).Replace('\n', ' ')).Append('\n');
             foreach (var kv in Parts)
             {
                 var body = kv.Value.WriteBody();
@@ -633,6 +698,8 @@ namespace LmpCommon.Coop
                     doc.ShipName = line.Substring(5);
                 else if (line.StartsWith("CREW "))
                     doc.Crew = line.Substring(5);
+                else if (line.StartsWith("NAMES "))
+                    doc.Names = line.Substring(6);
                 else if (line.StartsWith("PART "))
                 {
                     var f = line.Split(' ');

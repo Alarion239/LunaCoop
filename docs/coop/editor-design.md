@@ -82,6 +82,10 @@ A build is a set of **part records**, keyed by the part's `persistentId`:
 - **Join assemblies** the stock way: pick up a loose assembly by clicking it, then attach it to the one you work on.
   It attaches by its own root part, as merging a craft does. To attach it by another part, re-root it first.
 - **Launch** launches the assembly you work on.
+- **Names.** The craft's name is the build's `ShipName`; other assemblies have theirs in `EditorDoc.Names` (root id →
+  name, merged per assembly like the crew). A name follows its assembly to a new root and goes when the assembly is
+  attached under another. Switching assemblies sets the name box (KSP's reload leaves it alone). A rocket brought
+  back by a revert to an unnamed assembly gives it the name it flew under.
 - Loose assemblies are kept in the shared build (stock would drop them) and survive Load, New and leaving the
   building.
 
@@ -140,6 +144,8 @@ code, and it has unit tests.
 
 ## Known limits
 
+- **Positions are compared with a 0.5 mm tolerance** (`EditorRecord.SamePose`). Rebuilding an assembly puts its parts
+  back a few hundredths of a millimetre off; compared exactly, each game would send the other's rounding back forever.
 - **Rebuilds are not free.** Applying a change to your assembly rebuilds it like Undo does: a short hitch on very
   large craft, and any part action windows on it close.
 - **Two players changing the same field of the same part at once** (for example both dragging one fuel slider): the

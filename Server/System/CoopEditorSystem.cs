@@ -159,7 +159,8 @@ namespace Server.System
                 OldMain = data.OldMain,
                 NewMain = data.MainRoot,
                 ShipName = data.HasShipName ? data.ShipName : null,
-                Crew = data.HasCrew ? data.Crew : null
+                Crew = data.HasCrew ? data.Crew : null,
+                Names = data.HasNames ? data.Names : null
             };
             for (var i = 0; i < data.OpCount; i++) commit.Ops.Add(data.Ops[i]);
             for (var i = 0; i < data.HoldCount; i++) commit.Hold.Add(data.HoldIds[i]);
@@ -231,6 +232,8 @@ namespace Server.System
             msg.ShipName = b.Doc.ShipName ?? string.Empty;
             msg.HasCrew = true;
             msg.Crew = b.Doc.Crew ?? string.Empty;
+            msg.HasNames = true;
+            msg.Names = b.Doc.Names ?? string.Empty;
             msg.OpCount = 0;
             msg.Ops = new EditorOp[0];
             msg.HoldCount = b.Doc.Holds.Count;

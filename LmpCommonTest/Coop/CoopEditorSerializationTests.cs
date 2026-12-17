@@ -28,6 +28,8 @@ namespace LmpCommonTest.Coop
             d.ShipName = "Kerbal X";
             d.HasCrew = true;
             d.Crew = EditorCrew.Format(new System.Collections.Generic.Dictionary<uint, string[]> { [9] = new[] { "Jebediah Kerman", "" } });
+            d.HasNames = true;
+            d.Names = EditorCrew.Format(new System.Collections.Generic.Dictionary<uint, string[]> { [4] = new[] { "Upper stage" } });
             d.OpCount = 2;
             d.Ops = new[] { new EditorOp(EditorOpKind.Create, 9, "part = probeCoreOcto_9\npos = 0,1,0\n"), new EditorOp(EditorOpKind.Remove, 7, "") };
             d.HoldCount = 1;
@@ -48,6 +50,8 @@ namespace LmpCommonTest.Coop
             Assert.AreEqual("Kerbal X", back.ShipName);
             Assert.IsTrue(back.HasCrew);
             Assert.AreEqual(d.Crew, back.Crew);
+            Assert.IsTrue(back.HasNames);
+            Assert.AreEqual(d.Names, back.Names);
             Assert.AreEqual(2, back.OpCount);
             Assert.AreEqual(EditorOpKind.Create, back.Ops[0].OpKind);
             Assert.AreEqual("part = probeCoreOcto_9\npos = 0,1,0\n", back.Ops[0].Text);

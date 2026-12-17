@@ -53,9 +53,14 @@ namespace LmpCommon.Coop
         /// The build's crew with the given parts' seats replaced (an empty seat list is kept: "decided, nobody aboard")
         /// and parts that no longer exist dropped.
         /// </summary>
-        public static string Merge(string current, Dictionary<uint, string[]> changed, Func<uint, bool> exists)
+        public static string Merge(string current, Dictionary<uint, string[]> changed, Func<uint, bool> exists, bool unique = true)
         {
             var crew = Parse(current);
+            if (!unique)
+            {
+                foreach (var kv in changed) crew[kv.Key] = kv.Value;
+                return Drop(crew, exists);
+            }
             // A kerbal seated by this change leaves any other seat it had (two players dragging the same kerbal into
             // different pods at once: the later one gets them).
             var seated = new HashSet<string>();
@@ -70,6 +75,11 @@ namespace LmpCommon.Coop
                     if (seated.Contains(seats[i] ?? string.Empty)) seats[i] = string.Empty;
             }
             foreach (var kv in changed) crew[kv.Key] = kv.Value;
+            return Drop(crew, exists);
+        }
+
+        private static string Drop(Dictionary<uint, string[]> crew, Func<uint, bool> exists)
+        {
             var gone = new List<uint>();
             foreach (var id in crew.Keys)
                 if (!exists(id)) gone.Add(id);

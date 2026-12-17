@@ -103,6 +103,8 @@ part settings, staging, the craft's name, and who sits where.
   e.g. an upper stage while your friend works on the booster. The LunaCoop window lists the assemblies; press
   **Work on** to make one your craft for editing (staging, symmetry, the part list's numbers then apply to it).
   To join two, work on one, pick up the other and attach it as you would any part.
+  Each assembly has its own name: the name box shows the one you work on, and renaming it renames only that one
+  (an unnamed assembly is called after its top part, e.g. "Mk1 Command Pod").
 - **Undo** (Ctrl+Z) steps back through what you have seen, your friend's changes included, and sends the result
   to them. **Work on** starts a fresh undo history.
 - **Load** puts a saved craft into the shared build in place of the assembly you work on; **New** clears it.
@@ -159,8 +161,6 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
   thrust on that game); the other player's ship is saved wherever it is.
 - The server keeps the last 5 quicksaves and the last 10 launch saves; named saves are kept until you delete
   them from `Universe/CoopSaves` on the server.
-- In the shared VAB/SPH only the build's main craft has a name; other assemblies are listed by their top part
-  (e.g. "Mk1 Command Pod · 21 parts").
 - Both players must run the same LunaCoop build.
 
 ## Server notes

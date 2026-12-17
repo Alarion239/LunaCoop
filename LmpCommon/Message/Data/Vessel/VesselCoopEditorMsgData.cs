@@ -49,6 +49,8 @@ namespace LmpCommon.Message.Data.Vessel
         /// <summary>Client: a new crew assignment (Crew); server: always set, the build's crew.</summary>
         public bool HasCrew;
         public string Crew = string.Empty;
+        public bool HasNames;
+        public string Names = string.Empty;
 
         public int OpCount;
         public EditorOp[] Ops = new EditorOp[0];
@@ -90,6 +92,8 @@ namespace LmpCommon.Message.Data.Vessel
             lidgrenMsg.Write(ShipName ?? string.Empty);
             lidgrenMsg.Write(HasCrew);
             lidgrenMsg.Write(Crew ?? string.Empty);
+            lidgrenMsg.Write(HasNames);
+            lidgrenMsg.Write(Names ?? string.Empty);
             lidgrenMsg.Write(OpCount);
             for (var i = 0; i < OpCount; i++)
             {
@@ -132,6 +136,8 @@ namespace LmpCommon.Message.Data.Vessel
             ShipName = lidgrenMsg.ReadString();
             HasCrew = lidgrenMsg.ReadBoolean();
             Crew = lidgrenMsg.ReadString();
+            HasNames = lidgrenMsg.ReadBoolean();
+            Names = lidgrenMsg.ReadString();
             OpCount = lidgrenMsg.ReadInt32();
             if (Ops.Length < OpCount) Ops = new EditorOp[OpCount];
             for (var i = 0; i < OpCount; i++)
@@ -158,7 +164,7 @@ namespace LmpCommon.Message.Data.Vessel
             var size = base.InternalGetMessageSize() + sizeof(int) * 2 + (Player ?? string.Empty).GetByteCount();
             if (IsPose) return size + sizeof(uint) + sizeof(float) * 7;
             size += sizeof(int) + sizeof(long) + (Text ?? string.Empty).GetByteCount() + sizeof(uint) * 2 + sizeof(bool) * 3
-                    + (ShipName ?? string.Empty).GetByteCount() + (Crew ?? string.Empty).GetByteCount() + sizeof(int) * 3;
+                    + (ShipName ?? string.Empty).GetByteCount() + (Crew ?? string.Empty).GetByteCount() + (Names ?? string.Empty).GetByteCount() + sizeof(int) * 4;
             for (var i = 0; i < OpCount; i++)
                 size += sizeof(int) + sizeof(uint) + (Ops[i].Text ?? string.Empty).GetByteCount();
             for (var i = 0; i < HoldCount; i++)

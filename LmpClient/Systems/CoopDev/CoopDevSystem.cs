@@ -211,6 +211,7 @@ namespace LmpClient.Systems.CoopDev
                         // Pick the crew after recovering leftovers, so their kerbals are free again.
                         var manifest = VesselCrewManifest.FromConfigNode(craftNode);
                         manifest = HighLogic.CurrentGame.CrewRoster.DefaultCrewForVessel(craftNode, manifest);
+                        Coop.CoopEditorSystem.LaunchingCraftFile = HighLogic.LoadedSceneIsEditor;
                         FlightDriver.StartWithNewLaunch(path, "Squad/Flags/default", "LaunchPad", manifest);
                         var refusal = LmpClient.Harmony.FlightDriver_StartWithNewLaunch.LastRefusal;
                         return refusal != null ? "launch refused: " + refusal : "launching " + arg;

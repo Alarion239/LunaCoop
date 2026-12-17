@@ -69,8 +69,8 @@ namespace LmpClient.Systems.Coop
             public long Rev;
             public string Player, Text, ShipName;
             public uint MainRoot;
-            public bool HasShipName, HasCrew;
-            public string Crew;
+            public bool HasShipName, HasCrew, HasNames;
+            public string Crew, Names;
             public EditorOp[] Ops;
             public Dictionary<uint, string> Holds;
             public uint PoseId;
@@ -97,6 +97,8 @@ namespace LmpClient.Systems.Coop
                 ShipName = d.ShipName;
                 HasCrew = d.HasCrew;
                 Crew = d.Crew;
+                HasNames = d.HasNames;
+                Names = d.Names;
                 Ops = new EditorOp[d.OpCount];
                 Array.Copy(d.Ops, Ops, d.OpCount);
                 Holds = new Dictionary<uint, string>();
@@ -134,6 +136,8 @@ namespace LmpClient.Systems.Coop
         public static uint CarriedFromAssembly;
         /// <summary>The assembly this game launched last; the launch save records it.</summary>
         public static uint LastLaunchedAssembly;
+        /// <summary>The test harness launches a craft file, not the editor's ship: it isn't from the build.</summary>
+        public static bool LaunchingCraftFile;
 
         private uint _focusRoot;
         private uint _myHold;
@@ -229,7 +233,8 @@ namespace LmpClient.Systems.Coop
         private void OnSceneLoadRequested(GameScenes target)
         {
             if (Facility < 0) return; // a Join went out: always say goodbye, even if the build hasn't arrived yet
-            if (target == GameScenes.FLIGHT) LastLaunchedAssembly = Joined && Shared.Parts.ContainsKey(_focusRoot) ? _focusRoot : 0;
+            if (target == GameScenes.FLIGHT) LastLaunchedAssembly = Joined && Shared.Parts.ContainsKey(_focusRoot) && !LaunchingCraftFile ? _focusRoot : 0;
+            LaunchingCraftFile = false;
             // Send what changed last, then leave. Whatever this game holds stays in the build, loose.
             Publish(force: true);
             var why = target == GameScenes.FLIGHT ? $"launched {EditorLogic.fetch?.ship?.shipName}" : _leaveText;
@@ -285,6 +290,8 @@ namespace LmpClient.Systems.Coop
             d.ShipName = string.Empty;
             d.HasCrew = false;
             d.Crew = string.Empty;
+            d.HasNames = false;
+            d.Names = string.Empty;
             d.OpCount = 0;
             d.HoldCount = 0;
             d.ReleaseCount = 0;
@@ -296,7 +303,28 @@ namespace LmpClient.Systems.Coop
 
         #region Main loop
 
+        private float _lastTickError = -10f;
+        private int _pollLogs;
+
+        /// <summary>
+        /// LMP disconnects on any exception that leaves a system's routine, and the reload after that can leave KSP
+        /// broken: an error in the shared build is logged (at most once a second) and the game goes on.
+        /// </summary>
         private void Tick()
+        {
+            try
+            {
+                TickInner();
+            }
+            catch (Exception e)
+            {
+                if (Time.realtimeSinceStartup - _lastTickError < 1f) return;
+                _lastTickError = Time.realtimeSinceStartup;
+                LunaLog.LogError($"[Coop] Editor: {e}");
+            }
+        }
+
+        private void TickInner()
         {
             if (!Active)
             {
@@ -333,7 +361,15 @@ namespace LmpClient.Systems.Coop
 
         private void Late()
         {
-            PublishStatus();
+            try
+            {
+                PublishStatus();
+            }
+            catch (Exception e)
+            {
+                // The test harness's status: never worth a disconnect.
+                LunaLog.LogError($"[Coop] Editor: status: {e.Message}");
+            }
             if (!Active || !Joined) return;
             try
             {
@@ -411,6 +447,7 @@ namespace LmpClient.Systems.Coop
             foreach (var kv in m.Holds) Shared.Holds[kv.Key] = kv.Value;
             Shared.MainRoot = m.MainRoot;
             if (m.HasShipName) Shared.ShipName = m.ShipName ?? string.Empty;
+            if (m.HasNames) Shared.Names = m.Names ?? string.Empty;
             if (m.HasCrew && (m.Crew ?? string.Empty) != Shared.Crew)
             {
                 CrewUpdateArriving();
@@ -466,7 +503,11 @@ namespace LmpClient.Systems.Coop
                 if (inBuild != 0)
                 {
                     // It was launched from this build: work on that assembly again (the build has the latest of it).
+                    var launchedAs = EditorLogic.fetch.ship != null ? EditorLogic.fetch.ship.shipName : null;
                     FullRebuild(Shared.RootOf(inBuild));
+                    // An assembly with no name of its own keeps the name it flew under (the next publish shares it).
+                    if (!IsMainFocus() && Shared.NameOf(_focusRoot) == null && !string.IsNullOrEmpty(launchedAs))
+                        SetNameField(launchedAs, share: true);
                     LunaLog.Log($"[Coop] Editor: back on assembly {_focusRoot}, the craft that was launched");
                 }
                 else
@@ -615,6 +656,7 @@ namespace LmpClient.Systems.Coop
         private void Publish(bool force)
         {
             if (!Joined || _applying || Facility < 0 || EditorLogic.fetch == null) return;
+            var wasChanged = _changed;
             _changed = false;
             _lastPublish = _lastPoll = Time.realtimeSinceStartup;
             var watch = Stopwatch.StartNew();
@@ -640,7 +682,12 @@ namespace LmpClient.Systems.Coop
                         continue;
                     }
                     var patch = EditorRecord.MakePatch(known, rec);
-                    if (patch != null) ops.Add(new EditorOp(EditorOpKind.Patch, id, patch.WriteBody()));
+                    if (patch != null)
+                    {
+                        ops.Add(new EditorOp(EditorOpKind.Patch, id, patch.WriteBody()));
+                        if (!force && !wasChanged && _pollLogs++ < 200)
+                            LunaLog.Log($"[Coop] Editor: scan found {id} changed without an event: {patch.WriteBody().Replace('\n', ' ').Substring(0, Math.Min(300, patch.WriteBody().Length))}");
+                    }
                 }
                 else
                 {
@@ -689,6 +736,7 @@ namespace LmpClient.Systems.Coop
             var focus = rootPart != null ? rootPart.persistentId : 0u;
             var setMain = false;
             var oldMain = Shared.MainRoot;
+            var focusMoved = focus != _focusRoot;
             if (focus != _focusRoot)
             {
                 var wasMain = _focusRoot == 0 || _focusRoot == Shared.MainRoot || Shared.MainRoot == 0 || !Shared.Parts.ContainsKey(Shared.MainRoot);
@@ -698,10 +746,19 @@ namespace LmpClient.Systems.Coop
 
             string shipName = null;
             var nameField = EditorLogic.fetch.shipNameField;
-            if (nameField != null && focus != 0 && (setMain || IsMainFocus()) && nameField.text != Shared.ShipName)
-                shipName = nameField.text;
+            string names = null;
+            if (nameField != null && focus != 0 && (setMain || IsMainFocus()))
+            {
+                if (nameField.text != Shared.ShipName) shipName = nameField.text;
+            }
+            else if (nameField != null && focus != 0 && !string.IsNullOrEmpty(nameField.text) && nameField.text != DisplayName(focus) &&
+                     (focusMoved || Shared.Parts.ContainsKey(focus)))
+            {
+                // Another assembly than the craft: its own name (typed in, loaded, or the craft brought back by a revert).
+                names = EditorCrew.Format(new Dictionary<uint, string[]> { [focus] = new[] { nameField.text } });
+            }
 
-            if (ops.Count == 0 && hold == 0 && releases.Count == 0 && !setMain && shipName == null)
+            if (ops.Count == 0 && hold == 0 && releases.Count == 0 && !setMain && shipName == null && names == null)
             {
                 Stats = $"scan {watch.ElapsedMilliseconds} ms, {local.Count} parts";
                 return;
@@ -716,7 +773,7 @@ namespace LmpClient.Systems.Coop
             }
             _commitParts[commitId] = touched;
             if (hold != 0) _commitHold[commitId] = hold;
-            var commit = new EditorCommit { CommitId = commitId, SetMain = setMain, OldMain = oldMain, NewMain = focus, ShipName = shipName };
+            var commit = new EditorCommit { CommitId = commitId, SetMain = setMain, OldMain = oldMain, NewMain = focus, ShipName = shipName, Names = names };
             commit.Ops.AddRange(ops);
             if (hold != 0) commit.Hold.Add(hold);
             commit.Release.AddRange(releases);
@@ -745,6 +802,11 @@ namespace LmpClient.Systems.Coop
                 {
                     d.HasShipName = true;
                     d.ShipName = shipName;
+                }
+                if (names != null)
+                {
+                    d.HasNames = true;
+                    d.Names = names;
                 }
             });
             _commits++;
@@ -1020,10 +1082,12 @@ namespace LmpClient.Systems.Coop
         private void BuildShip(EditorDoc doc, uint root, bool freshHistory)
         {
             var ids = doc.Tree(root);
-            CoopEditorParts.LoadAsShip(CoopEditorParts.Craft(doc, root, doc.ShipName), freshHistory);
+            CoopEditorParts.LoadAsShip(CoopEditorParts.Craft(doc, root, doc.NameOf(root) ?? DisplayName(root) ?? doc.ShipName), freshHistory);
             var ship = EditorLogic.fetch.ship;
             if (ship != null) CoopEditorParts.KeepIds(ship.parts, ids);
             _focusRoot = root;
+            // Loading a ship this way (as Undo does) leaves the name box as it was: show this assembly's name.
+            SetNameField(root == doc.MainRoot && !string.IsNullOrEmpty(doc.ShipName) ? doc.ShipName : doc.NameOf(root) ?? DisplayName(root));
             if (ship != null)
                 foreach (var p in ship.parts) Remember(p, Scope.Focus);
             var holder = doc.HolderOf(root);
@@ -1039,7 +1103,7 @@ namespace LmpClient.Systems.Coop
         {
             if (!doc.Parts.ContainsKey(root)) return;
             var ids = doc.Tree(root);
-            var part = CoopEditorParts.SpawnLoose(CoopEditorParts.Craft(doc, root, doc.ShipName));
+            var part = CoopEditorParts.SpawnLoose(CoopEditorParts.Craft(doc, root, doc.NameOf(root) ?? doc.ShipName));
             if (part == null)
             {
                 LunaLog.LogError($"[Coop] Editor: could not build assembly {root}");
@@ -1115,17 +1179,49 @@ namespace LmpClient.Systems.Coop
             key.StartsWith("attN:", StringComparison.Ordinal) || key.StartsWith("srfN", StringComparison.Ordinal) ||
             key == "part" || key == "attm";
 
+        /// <summary>The assembly's name, or its top part's title if it has none.</summary>
+        private string DisplayName(uint root)
+        {
+            var name = Shared.NameOf(root);
+            if (!string.IsNullOrEmpty(name)) return name;
+            if (!Shared.Parts.TryGetValue(root, out var rec)) return null;
+            var part = KSPUtil.GetPartName(rec.GetValue("part") ?? string.Empty);
+            var info = PartLoader.getPartInfoByName(part);
+            return info != null ? info.title : part;
+        }
+
+        /// <param name="share">Leave it for the next publish to share (a name of the player's); else it's shown as the build's.</param>
+        private void SetNameField(string name, bool share = false)
+        {
+            var e = EditorLogic.fetch;
+            if (e == null || e.shipNameField == null || string.IsNullOrEmpty(name) || e.shipNameField.text == name) return;
+            var was = _applying;
+            _applying = !share || was;
+            try
+            {
+                e.shipNameField.text = name;
+                if (e.ship != null) e.ship.shipName = name;
+            }
+            finally
+            {
+                _applying = was;
+            }
+        }
+
+        /// <summary>Shows the name of the assembly this game works on: the craft's, or that assembly's own.</summary>
         private void ApplyShipName()
         {
             var e = EditorLogic.fetch;
-            if (e == null || string.IsNullOrEmpty(Shared.ShipName) || !IsMainFocus()) return;
-            if (e.shipNameField != null && e.shipNameField.text != Shared.ShipName)
+            if (e == null) return;
+            var name = IsMainFocus() ? Shared.ShipName : Shared.Parts.ContainsKey(_focusRoot) ? Shared.NameOf(Shared.RootOf(_focusRoot)) : null;
+            if (string.IsNullOrEmpty(name)) return;
+            if (e.shipNameField != null && e.shipNameField.text != name)
             {
                 _applying = true;
                 try
                 {
-                    e.shipNameField.text = Shared.ShipName;
-                    if (e.ship != null) e.ship.shipName = Shared.ShipName;
+                    e.shipNameField.text = name;
+                    if (e.ship != null) e.ship.shipName = name;
                 }
                 finally
                 {
@@ -1214,7 +1310,7 @@ namespace LmpClient.Systems.Coop
                 list.Add(new Assembly
                 {
                     Root = r,
-                    Name = r == Shared.MainRoot && !string.IsNullOrEmpty(Shared.ShipName) ? Shared.ShipName : info != null ? info.title : name,
+                    Name = Shared.NameOf(r) ?? (info != null ? info.title : name),
                     Parts = Shared.Tree(r).Count,
                     Holder = holder,
                     Mine = r == focus,
@@ -1277,7 +1373,7 @@ namespace LmpClient.Systems.Coop
             var local = new List<string>();
             var e = EditorLogic.fetch;
             var all = new List<Part>();
-            if (e.ship != null) all.AddRange(e.ship.parts);
+            if (e.ship != null) all.AddRange(e.ship.parts.Where(p => p != null)); // a destroyed part compares equal to null
             foreach (var p in Part.allParts)
                 if (p != null && (e.ship == null || !e.ship.Contains(p)) && p != CoopEditorParts.SelectedPart &&
                     (p.localRoot == null || p.localRoot != CoopEditorParts.SelectedPart) && (p.frozen || IsGhostRoot(p.localRoot)))

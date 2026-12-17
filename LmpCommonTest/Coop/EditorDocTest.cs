@@ -189,6 +189,57 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void RebuildRoundingIsNoMove()
+        {
+            var a = CfgNode.ParseBody("part = fuelTank_1\npos = -0.333538055,9.12755585,0.705838203\nrot = 0,0,0,1\n");
+            var b = CfgNode.ParseBody("part = fuelTank_1\npos = -0.333538055,9.1275444,0.705815315\nrot = 0,0.00001,0,1\n");
+            Assert.IsNull(EditorRecord.MakePatch(a, b));
+            var moved = CfgNode.ParseBody("part = fuelTank_1\npos = -0.333538055,9.13,0.705838203\nrot = 0,0,0,1\n");
+            Assert.IsNotNull(EditorRecord.MakePatch(a, moved));
+            Assert.IsFalse(EditorRecord.SamePose("RESOURCE:LiquidFuel", "1", "1.0001"));
+        }
+
+        [TestMethod]
+        public void AssemblyNamesFollowTheirAssembly()
+        {
+            System.Collections.Generic.Dictionary<uint, string[]> N(uint id, string name) =>
+                new System.Collections.Generic.Dictionary<uint, string[]> { [id] = new[] { name } };
+            var doc = new EditorDoc();
+            var c = Commit(Create(1, Tank(1)), Create(2, Tank(2)), Create(3, Tank(3)));
+            c.SetMain = true;
+            c.NewMain = 1;
+            c.ShipName = "Booster";
+            doc.Apply(c, "A");
+            Assert.AreEqual("Booster", doc.NameOf(1));
+            Assert.IsNull(doc.NameOf(2));
+
+            // Two assemblies may share a name (unlike a kerbal), and the craft's name stays ShipName.
+            var n = Commit();
+            n.Names = EditorCrew.Format(N(2, "Upper stage"));
+            Assert.IsTrue(doc.Apply(n, "B").Accepted);
+            n = Commit();
+            n.Names = EditorCrew.Format(N(3, "Upper stage"));
+            doc.Apply(n, "A");
+            Assert.AreEqual("Upper stage", doc.NameOf(2));
+            Assert.AreEqual("Upper stage", doc.NameOf(3));
+            Assert.AreEqual("Booster", doc.NameOf(1));
+
+            // Attached under the craft: the name goes (the craft's name wins).
+            doc.Apply(Commit(Patch(1, Tank(1), Tank(1, "link = fuelTank_3\n"))), "A");
+            Assert.IsNull(doc.NameOf(3));
+            Assert.AreEqual("Booster", doc.NameOf(1));
+
+            // A name for a part not in the build is dropped; the names survive save/load.
+            n = Commit();
+            n.Names = EditorCrew.Format(N(99, "Ghost"));
+            doc.Apply(n, "A");
+            Assert.IsFalse(EditorCrew.Parse(doc.Names).ContainsKey(99));
+            var back = EditorDoc.Load(doc.Save());
+            Assert.AreEqual("Upper stage", back.NameOf(2));
+            Assert.AreEqual("Booster", back.NameOf(1));
+        }
+
+        [TestMethod]
         public void CrewRoundTripsAndMerges()
         {
             var crew = new System.Collections.Generic.Dictionary<uint, string[]>
