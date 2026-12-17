@@ -179,7 +179,7 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
 - Editor harness: `editor vab|sph|exit`, then `ed.status`, `ed.ids`, `ed.add <part> <parentId|root> [node] [node]`,
   `ed.loose <part> x y z`, `ed.join <looseRoot> <target>`, `ed.pick <id>`, `ed.move held x y z`, `ed.drop`,
   `ed.delete`, `ed.fuel <id> <res> <amount>`, `ed.workon <id>`, `ed.undo`, `ed.redo`, `ed.load <craft path>`,
-  `ed.name`, `ed.launch`, `ed.crew <id> <seat> <First_Kerman|auto|->`, `ed.manifest`. The status file's `build=`
+  `ed.name`, `ed.launch`, `ed.crew <id> <seat> <First_Kerman|auto|->`, `ed.manifest`, `ed.screen crew|parts`. The status file's `build=`
   line compares this game's parts with the shared build (`local=<hash> doc=<hash>`), its `crew=` line the seats.
   `~/KSP-test/scenario-editor.sh` and `scenario-crew.sh` run the two-game checks (`FAC=sph` for the SPH). Design notes:
   [editor-design.md](editor-design.md).

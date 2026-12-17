@@ -181,6 +181,12 @@ namespace LmpClient.Systems.Coop
                         result = $"seat {seat} of {part.persistentId}: {name.Replace(' ', '_')}";
                         return true;
                     }
+                case "ed.screen":
+                    // The editor's tabs, as the buttons at the top left: "crew" or "parts".
+                    if (a.Length > 0 && a[0] == "crew") EditorLogic.fetch.SelectPanelCrew();
+                    else EditorLogic.fetch.SelectPanelParts();
+                    result = "screen " + EditorLogic.fetch.editorScreen;
+                    return true;
                 case "ed.manifest":
                     {
                         // The crew Launch takes (ShipConstruction.ShipManifest), by persistent id.
