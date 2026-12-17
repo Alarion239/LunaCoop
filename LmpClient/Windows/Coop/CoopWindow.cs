@@ -290,8 +290,9 @@ namespace LmpClient.Windows.Coop
                               $"jitter {Math.Round(r.Delay.LagDeviation * 1000)} ms, drawn {Math.Round(r.Delay.Delay * 1000)} ms behind and projected to now");
             }
             _netDetails = Sb.Length > 0 ? Sb.ToString().TrimEnd() : "No ships are being received right now.";
-            var quality = pingMs < 80 ? "good" : pingMs < 200 ? "ok" : "poor";
-            _netColor = pingMs < 80 ? Green : pingMs < 200 ? Amber : Red;
+            var stuck = CoopLinkWatch.Warning != null;
+            var quality = stuck ? "stuck" : pingMs < 80 ? "good" : pingMs < 200 ? "ok" : "poor";
+            _netColor = stuck ? Red : pingMs < 80 ? Green : pingMs < 200 ? Amber : Red;
             _netText = $"Link {quality} · ping {Math.Round(pingMs)} ms" + (worstDelay > 0 ? $" · smoothing {Math.Round(worstDelay * 1000)} ms" : string.Empty);
         }
 
@@ -355,6 +356,11 @@ namespace LmpClient.Windows.Coop
             // What is shown depends on where you are: only what matters there.
             if (Event.current.type == EventType.Repaint) Drawing.Length = 0;
             GUILayout.BeginVertical();
+            if (CoopLinkWatch.Warning != null)
+            {
+                Mark("uplink");
+                GUILayout.Label(CoopLinkWatch.Warning, Tinted(_small, Red));
+            }
             if (HighLogic.LoadedScene == GameScenes.EDITOR)
             {
                 // Building: who builds with you and the assemblies. The clock only when someone warps (it can't be

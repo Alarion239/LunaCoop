@@ -559,6 +559,29 @@ namespace Lidgren.Network
 			return;
 		}
 
+		/// <summary>
+		/// The most times any reliable message still waiting for its acknowledgement has been sent (0 when none waits).
+		/// A healthy link gets a message through in one or two sends; a large count means it never arrives.
+		/// </summary>
+		public int GetMostReliableSends()
+		{
+			int worst = 0;
+			var chans = m_sendChannels;
+			for (int c = 0; c < chans.Length; c++)
+			{
+				var r = chans[c] as NetReliableSenderChannel;
+				if (r == null)
+					continue;
+				var stored = r.m_storedMessages;
+				for (int i = 0; i < stored.Length; i++)
+				{
+					if (stored[i].Message != null && stored[i].NumSent > worst)
+						worst = stored[i].NumSent;
+				}
+			}
+			return worst;
+		}
+
 		public bool CanSendImmediately(NetDeliveryMethod method, int sequenceChannel)
 		{
 			int channelSlot = (int)method - 1 + sequenceChannel;

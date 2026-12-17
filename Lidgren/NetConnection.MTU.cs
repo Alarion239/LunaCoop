@@ -35,6 +35,8 @@ namespace Lidgren.Network
 			m_largestSuccessfulMTU = 512;
 			m_smallestFailedMTU = -1;
 			m_currentMTU = m_peerConfiguration.MaximumTransmissionUnit;
+			if (m_peerConfiguration.m_autoExpandMTU && m_peerConfiguration.m_expandMTUStart > 0)
+				m_currentMTU = Math.Min(m_peerConfiguration.m_expandMTUStart, m_peerConfiguration.MaximumTransmissionUnit);
 		}
 
 		private void MTUExpansionHeartbeat(double now)
@@ -91,6 +93,15 @@ namespace Lidgren.Network
 			if (tryMTU > c_protocolMaxMTU)
 				tryMTU = c_protocolMaxMTU;
 
+			// With a start size, MaximumTransmissionUnit is the ceiling.
+			if (m_peerConfiguration.m_expandMTUStart > 0 && tryMTU > m_peerConfiguration.MaximumTransmissionUnit)
+				tryMTU = m_peerConfiguration.MaximumTransmissionUnit;
+			if (tryMTU <= m_currentMTU && m_smallestFailedMTU == -1)
+			{
+				FinalizeMTU(m_currentMTU);
+				return;
+			}
+
 			if (tryMTU == m_largestSuccessfulMTU)
 			{
 				//m_peer.LogDebug("Found optimal MTU - exiting");
@@ -129,6 +140,9 @@ namespace Lidgren.Network
 				return;
 			}
 
+			// LunaCoop fix: without this the status stayed None, so every heartbeat sent a new probe (about 100 a
+			// second) and a size that never gets through was never recorded as failed.
+			m_expandMTUStatus = ExpandMTUStatus.InProgress;
 			m_lastSentMTUAttemptSize = size;
 			m_lastSentMTUAttemptTime = now;
 

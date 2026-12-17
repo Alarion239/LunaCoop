@@ -19,6 +19,7 @@ namespace LmpClient.Network
     public class NetworkMain
     {
         public const int MaxMtuSize = (ushort.MaxValue + 1) / 8 - 1;
+        public const int SafeStartMtu = 576;
         public static ClientMessageFactory CliMsgFactory { get; } = new ClientMessageFactory();
         public static ServerMessageFactory SrvMsgFactory { get; } = new ServerMessageFactory();
         public static MasterServerMessageFactory MstSrvMsgFactory { get; } = new MasterServerMessageFactory();
@@ -37,7 +38,14 @@ namespace LmpClient.Network
             MaximumHandshakeAttempts = SettingsSystem.CurrentSettings.ConnectionTries,
             ResendHandshakeInterval = SettingsSystem.CurrentSettings.MsBetweenConnectionTries / 1000f,
             MaximumTransmissionUnit = SettingsSystem.CurrentSettings.Mtu,
-            AutoExpandMTU = SettingsSystem.CurrentSettings.AutoExpandMtu,
+            // LunaCoop: start with packets every network carries (576 bytes) and grow them only as far as they get
+            // through, up to the MTU setting. A path that silently drops large packets (some tunnels do) otherwise
+            // stalls the big uploads (ships) while the small messages keep flowing.
+            AutoExpandMTU = true,
+            ExpandMTUStart = SafeStartMtu,
+            // Split unreliable messages bigger than a packet like reliable ones, instead of sending one oversized
+            // packet that a path with a small packet limit drops (ship updates of a big rocket would vanish).
+            UnreliableSizeBehaviour = NetUnreliableSizeBehaviour.NormalFragmentation,
             LocalAddress = IPAddress.IPv6Any,
             DualStack = true
         };

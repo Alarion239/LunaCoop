@@ -366,6 +366,7 @@ namespace LmpClient.Systems.CoopDev
             sb.AppendLine($"clock={DateTime.UtcNow:HH:mm:ss.fff}");
             sb.AppendLine($"scene={HighLogic.LoadedScene}");
             sb.AppendLine($"network={MainSystem.NetworkState}");
+            sb.AppendLine($"uplink={Coop.CoopLinkWatch.State} mtu={Coop.CoopLinkWatch.Mtu}");
             sb.AppendLine($"fps={(1f / Time.smoothDeltaTime).ToString("F0", inv)}");
             if (HighLogic.LoadedSceneIsGame || HighLogic.LoadedScene == GameScenes.TRACKSTATION)
             {

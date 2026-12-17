@@ -294,6 +294,7 @@ namespace LmpClient.Systems.Coop
 
         private void Tick()
         {
+            CoopLinkWatch.Tick();
             while (_incoming.TryDequeue(out var d))
                 Handle(d);
             if (_reload != null) DriveReload();

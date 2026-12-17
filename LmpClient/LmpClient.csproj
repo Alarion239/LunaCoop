@@ -585,6 +585,7 @@
     <Compile Include="Systems\Coop\CoopLaunchSite.cs" />
     <Compile Include="Systems\Coop\CoopCockpit.cs" />
     <Compile Include="Systems\Coop\CoopReplicaSystem.cs" />
+    <Compile Include="Systems\Coop\CoopLinkWatch.cs" />
     <Compile Include="Systems\Coop\CoopSaveSystem.cs" />
     <Compile Include="Systems\Coop\CoopEditorSystem.cs" />
     <Compile Include="Systems\Coop\CoopEditorParts.cs" />

@@ -78,6 +78,7 @@ namespace Lidgren.Network
 		// MTU
 		internal int m_maximumTransmissionUnit;
 		internal bool m_autoExpandMTU;
+		internal int m_expandMTUStart;
 		internal float m_expandMTUFrequency;
 		internal int m_expandMTUFailAttempts;
 
@@ -450,6 +451,22 @@ namespace Lidgren.Network
 		/// <summary>
 		/// Gets or sets if the NetPeer should send large messages to try to expand the maximum transmission unit size
 		/// </summary>
+		/// <summary>
+		/// With AutoExpandMTU: the packet size to start from (0 = start at MaximumTransmissionUnit, the stock behaviour).
+		/// When set, MaximumTransmissionUnit becomes the ceiling the expansion never goes past, so a connection starts
+		/// with packets every network carries and grows them only as far as they actually get through.
+		/// </summary>
+		public int ExpandMTUStart
+		{
+			get { return m_expandMTUStart; }
+			set
+			{
+				if (m_isLocked)
+					throw new NetException(c_isLockedMessage);
+				m_expandMTUStart = value;
+			}
+		}
+
 		public bool AutoExpandMTU
 		{
 			get { return m_autoExpandMTU; }

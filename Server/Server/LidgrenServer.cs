@@ -53,6 +53,9 @@ namespace Server.Server
             ServerContext.Config.Port = ConnectionSettings.SettingsStore.Port;
             ServerContext.Config.AutoExpandMTU = ConnectionSettings.SettingsStore.AutoExpandMtu;
             ServerContext.Config.MaximumTransmissionUnit = ConnectionSettings.SettingsStore.MaximumTransmissionUnit;
+            // LunaCoop: split oversized unreliable messages into packet-sized pieces (Lidgren's default sends one
+            // oversized packet, which a path with a small packet limit silently drops).
+            ServerContext.Config.UnreliableSizeBehaviour = NetUnreliableSizeBehaviour.NormalFragmentation;
             ServerContext.Config.MaximumConnections = GeneralSettings.SettingsStore.MaxPlayers;
             ServerContext.Config.PingInterval = (float)TimeSpan.FromMilliseconds(ConnectionSettings.SettingsStore.HearbeatMsInterval).TotalSeconds;
             ServerContext.Config.ConnectionTimeout = (float)TimeSpan.FromMilliseconds(ConnectionSettings.SettingsStore.ConnectionMsTimeout).TotalSeconds;

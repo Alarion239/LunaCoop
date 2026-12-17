@@ -13,6 +13,7 @@ can be handed back and forth mid-flight.
 | Engines, throttle, SAS | Mostly invisible | Engine flames, throttle, SAS/RCS and staging shown live on the copilot's own gauges |
 | Flying together | Spectate only | **Take control** / **Hand controls to copilot** mid-flight, no visible jump; **Join** another player's ship |
 | Different ships | Yes | Yes: each player simulates the vessel they control and replays the other's (e.g. one flies the booster back while the other flies the upper stage) |
+| Tunnels and odd networks | A path that drops large packets (some tunnels do) silently stops your ship uploads: others see your status but never your ship | Packets start at 576 bytes and grow only as far as they get through (up to the MTU setting); big unreliable updates are split instead of sent as one oversized packet; if your uploads still get stuck, the co-op window says so in red |
 
 There is a single simulator per vessel: whoever holds the controls runs its physics, and everyone else replays it.
 Two physics engines never disagree about the same ship.
@@ -164,6 +165,10 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
 - Both players must run the same LunaCoop build.
 
 ## Server notes
+
+- If a player's ships don't show up for the others while small things (their status, locks) do, their uploads are
+  stuck. Their co-op window shows it in red, and their KSP.log has `[Coop] Uploads are stuck ... packet size (MTU) N`.
+  `[Coop] Packet size (MTU) now N` lines show the size the connection settled on.
 
 - The server's `AutoDekessler` setting (minutes between debris clean-ups, in `Config/GeneralSettings.xml`) now spares debris a player
   is controlling or replaying. In plain LMP, a short interval (e.g. 0.5 min) deletes a booster mid-flight.

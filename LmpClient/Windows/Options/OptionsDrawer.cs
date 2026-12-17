@@ -125,7 +125,9 @@ namespace LmpClient.Windows.Options
                     GUILayout.Label(LocalizationContainer.OptionsWindowText.CannotChangeWhileConnected);
                 }
 
-                GUILayout.Label($"{LocalizationContainer.OptionsWindowText.Mtu} {NetworkMain.Config.MaximumTransmissionUnit}");
+                var inUse = NetworkMain.ClientConnection?.ServerConnection?.CurrentMTU ?? 0;
+                GUILayout.Label($"{LocalizationContainer.OptionsWindowText.Mtu} {NetworkMain.Config.MaximumTransmissionUnit} (largest)" +
+                                (inUse > 0 ? $", {inUse} in use" : string.Empty));
                 if (MainSystem.NetworkState <= ClientState.Disconnected)
                 {
                     if (NetworkMain.ClientConnection.Status != NetPeerStatus.NotRunning)
@@ -142,12 +144,7 @@ namespace LmpClient.Windows.Options
                             SettingsSystem.SaveSettings();
                         }
 
-                        var autoExpandValue = GUILayout.Toggle(SettingsSystem.CurrentSettings.AutoExpandMtu, LocalizationContainer.OptionsWindowText.AutoExpandMtu);
-                        if (autoExpandValue != SettingsSystem.CurrentSettings.AutoExpandMtu)
-                        {
-                            NetworkMain.Config.AutoExpandMTU = SettingsSystem.CurrentSettings.AutoExpandMtu = autoExpandValue;
-                            SettingsSystem.SaveSettings();
-                        }
+                        // LunaCoop always finds the packet size that gets through (starting small), so no auto-expand toggle.
                     }
                 }
 

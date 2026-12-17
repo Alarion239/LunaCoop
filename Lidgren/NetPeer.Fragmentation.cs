@@ -6,7 +6,7 @@ namespace Lidgren.Network
 {
 	internal class ReceivedFragmentGroup
 	{
-		//public float LastReceived;
+		public double LastReceived;
 		public byte[] Data;
 		public NetBitVector ReceivedChunks;
 	}
@@ -14,6 +14,47 @@ namespace Lidgren.Network
 	public partial class NetPeer
 	{
 		private int m_lastUsedFragmentGroup;
+
+		/// <summary>A message whose pieces stop arriving for this long is given up (its pieces would otherwise be kept forever).</summary>
+		private const double c_fragmentGroupTimeout = 120.0;
+		private double m_nextFragmentPrune;
+
+		/// <summary>
+		/// Drops half-received messages nothing has arrived for in a while, and the bookkeeping of connections that are
+		/// gone. Without this a lost piece of an unreliable message (or a disconnect mid-message) keeps memory forever.
+		/// </summary>
+		private void PruneFragmentGroups(double now)
+		{
+			if (now < m_nextFragmentPrune)
+				return;
+			m_nextFragmentPrune = now + 10.0;
+			List<NetConnection> goneConnections = null;
+			foreach (var kv in m_receivedFragmentGroups)
+			{
+				if (kv.Key.m_status == NetConnectionStatus.Disconnected)
+				{
+					(goneConnections ?? (goneConnections = new List<NetConnection>())).Add(kv.Key);
+					continue;
+				}
+				List<int> stale = null;
+				foreach (var g in kv.Value)
+				{
+					if (now - g.Value.LastReceived > c_fragmentGroupTimeout)
+						(stale ?? (stale = new List<int>())).Add(g.Key);
+				}
+				if (stale != null)
+				{
+					foreach (var id in stale)
+						kv.Value.Remove(id);
+					LogDebug("Dropped " + stale.Count + " incomplete message(s) from " + kv.Key);
+				}
+			}
+			if (goneConnections != null)
+			{
+				foreach (var c in goneConnections)
+					m_receivedFragmentGroups.Remove(c);
+			}
+		}
 
 		private Dictionary<NetConnection, Dictionary<int, ReceivedFragmentGroup>> m_receivedFragmentGroups;
 
@@ -124,6 +165,9 @@ namespace Lidgren.Network
 				m_receivedFragmentGroups[im.SenderConnection] = groups;
 			}
 
+			double now = NetTime.Now;
+			PruneFragmentGroups(now);
+
 			ReceivedFragmentGroup info;
 			if (!groups.TryGetValue(group, out info))
 			{
@@ -134,7 +178,7 @@ namespace Lidgren.Network
 			}
 
 			info.ReceivedChunks[chunkNumber] = true;
-			//info.LastReceived = (float)NetTime.Now;
+			info.LastReceived = now;
 
 			// copy to data
 			int offset = (chunkNumber * chunkByteSize);
