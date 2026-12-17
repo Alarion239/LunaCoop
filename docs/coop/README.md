@@ -98,6 +98,9 @@ part settings, staging, the craft's name.
 - **Load** puts a saved craft into the shared build in place of the assembly you work on; **New** clears it.
   The other assemblies stay. **Save** saves your craft to your own craft list.
 - **Launch** launches the assembly you work on. The build stays as it was for the next launch.
+- **Revert to VAB** brings you back to the shared build working on the rocket you launched: if it came from the
+  build, you are back on that assembly (with any changes your friend made meanwhile); if it didn't, it joins the
+  build as an assembly of its own. Your friend's craft stays as it is either way.
 - The build is kept on the server (`Universe/CoopEditor`), so it is still there tomorrow.
 - **Rough edges.** Undoing an attach removes the attached parts, as in stock (Redo brings them back). While you hold
   a part, your friend's changes to it wait until you put it down. The VAB has had a full two-game test, the SPH a short one.
@@ -144,6 +147,9 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
   thrust on that game); the other player's ship is saved wherever it is.
 - The server keeps the last 5 quicksaves and the last 10 launch saves; named saves are kept until you delete
   them from `Universe/CoopSaves` on the server.
+- In the shared VAB/SPH the crew isn't shared: each game fills the pod with its own default crew, and the one who
+  presses Launch picks who flies (so the Δv shown can differ by a kerbal's mass). Only the build's main craft has
+  a name; other assemblies are listed by their top part (e.g. "Mk1 Command Pod · 21 parts").
 - Both players must run the same LunaCoop build.
 
 ## Server notes

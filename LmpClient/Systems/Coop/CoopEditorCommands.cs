@@ -203,6 +203,28 @@ namespace LmpClient.Systems.Coop
                         result = "loading " + arg;
                         return true;
                     }
+                case "ed.dump":
+                    {
+                        // Writes the ship as KSP saves it, then one line per part with its mass and cost, to compare games.
+                        var e = EditorLogic.fetch;
+                        if (e == null || e.ship == null) { result = "not in an editor"; return true; }
+                        var file = Path.Combine(MainSystem.KspPath, "GameData/LunaMultiplayer/Data", string.IsNullOrEmpty(arg) ? "ship-dump.txt" : arg);
+                        var sb = new StringBuilder();
+                        foreach (var p in e.ship.parts.OrderBy(p => p.persistentId))
+                        {
+                            var cost = p.partInfo.cost + p.GetModuleCosts(p.partInfo.cost);
+                            var target = (p as CompoundPart)?.target;
+                            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0} {1} mass={2:0.0000} res={3:0.0000} cost={4:0.00} tgt={5} parent={6}",
+                                p.persistentId, p.partInfo.name, p.mass, p.GetResourceMass(), cost,
+                                target != null ? target.persistentId.ToString(CultureInfo.InvariantCulture) : "-",
+                                p.parent != null ? p.parent.persistentId.ToString(CultureInfo.InvariantCulture) : "-"));
+                        }
+                        e.ship.GetShipCosts(out var dry, out var fuel);
+                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "total parts={0} mass={1:0.0000} cost={2:0.00}+{3:0.00}", e.ship.parts.Count, e.ship.GetTotalMass(), dry, fuel));
+                        File.WriteAllText(file, sb.ToString());
+                        result = "dumped " + e.ship.parts.Count + " parts";
+                        return true;
+                    }
                 case "ed.name":
                     EditorLogic.fetch.shipNameField.text = arg;
                     EditorLogic.fetch.ship.shipName = arg;
@@ -213,10 +235,13 @@ namespace LmpClient.Systems.Coop
                     // "force" skips KSP's pre-flight checks (a test career may have no funds).
                     if (arg == "force")
                     {
-                        // What launchVessel does once its checks pass: save the craft, then go.
+                        // What launchVessel does once its checks pass: save the craft as "Auto-Saved Ship"
+                        // (never over the player's own craft file), then go.
+                        // Skipping the checks also skips "launch site not clear", so recover what's left on the pad.
+                        CoopDevSystem.RecoverLeftovers("LaunchPad");
                         var e = EditorLogic.fetch;
                         e.ship.shipName = e.shipNameField.text;
-                        var path = ShipConstruction.SaveShip(KSPUtil.SanitizeString(e.ship.shipName, '_', true));
+                        var path = ShipConstruction.SaveShip(KSPUtil.SanitizeString(EditorLogic.autoShipName, '_', true));
                         HarmonyLib.AccessTools.Field(typeof(EditorLogic), "savedCraftPath").SetValue(e, path);
                         HarmonyLib.AccessTools.Field(typeof(EditorLogic), "launchSiteName").SetValue(e, "LaunchPad");
                         HarmonyLib.AccessTools.Method(typeof(EditorLogic), "goForLaunch").Invoke(e, null);

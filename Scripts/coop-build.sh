@@ -36,7 +36,8 @@ mkdir -p "$GD/LunaMultiplayer/Plugins" "$GD/LunaMultiplayer/Button" "$GD/LunaMul
 echo "== Packaging GameData"
 CLIENT_BIN="LmpClient/bin/$CONFIG"
 cp "$CLIENT_BIN"/*.dll "$GD/LunaMultiplayer/Plugins/"
-cp LmpCommon/bin/"$CONFIG"/net472/Newtonsoft.Json.dll "$GD/LunaMultiplayer/Plugins/"
+# No Newtonsoft.Json: the client never uses it, and KSP's addon loader logs an error for it on every scene change.
+rm -f "$GD/LunaMultiplayer/Plugins/Newtonsoft.Json.dll"
 for p in System.Buffers.4.5.1/lib/net461/System.Buffers.dll \
          System.Memory.4.5.4/lib/net461/System.Memory.dll \
          System.Numerics.Vectors.4.5.0/lib/net46/System.Numerics.Vectors.dll \

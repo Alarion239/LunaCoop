@@ -122,6 +122,16 @@ namespace LmpClient.Systems.Coop
         /// <summary>Holds to let go of again: their release was in a commit the server refused.</summary>
         private readonly HashSet<uint> _releaseAgain = new HashSet<uint>();
 
+        /// <summary>
+        /// Set when the editor opens with a craft the player brought back (revert to VAB/SPH): joining the shared
+        /// build keeps it, instead of swapping it for the build's craft.
+        /// </summary>
+        public static bool KeepCraftOnJoin;
+        /// <summary>The assembly the craft brought back was launched from (0: unknown or not from this build).</summary>
+        public static uint CarriedFromAssembly;
+        /// <summary>The assembly this game launched last; the launch save records it.</summary>
+        public static uint LastLaunchedAssembly;
+
         private uint _focusRoot;
         private uint _myHold;
         private int _commitSerial;
@@ -205,6 +215,9 @@ namespace LmpClient.Systems.Coop
         {
             // The editor reports itself ready more than once; leaving it (OnSceneLoadRequested) is what ends a visit.
             if (Facility >= 0 && scene == GameScenes.EDITOR) return;
+            // A late "ready" from the scene before (the Space Center, when a revert opens the editor right after it
+            // loads) is not a new visit.
+            if (scene != HighLogic.LoadedScene) return;
             Reset();
             _sceneSince = Time.realtimeSinceStartup;
         }
@@ -212,6 +225,7 @@ namespace LmpClient.Systems.Coop
         private void OnSceneLoadRequested(GameScenes target)
         {
             if (Facility < 0) return; // a Join went out: always say goodbye, even if the build hasn't arrived yet
+            if (target == GameScenes.FLIGHT) LastLaunchedAssembly = Joined && Shared.Parts.ContainsKey(_focusRoot) ? _focusRoot : 0;
             // Send what changed last, then leave. Whatever this game holds stays in the build, loose.
             Publish(force: true);
             var why = target == GameScenes.FLIGHT ? $"launched {EditorLogic.fetch?.ship?.shipName}" : _leaveText;
@@ -413,6 +427,11 @@ namespace LmpClient.Systems.Coop
             _commitParts.Clear();
             _commitHold.Clear();
 
+            var keepCraft = KeepCraftOnJoin;
+            var carriedFrom = CarriedFromAssembly;
+            KeepCraftOnJoin = false;
+            CarriedFromAssembly = 0;
+
             if (Shared.Parts.Count == 0)
             {
                 // Nobody has built anything here yet: this game's craft becomes the shared build.
@@ -423,6 +442,29 @@ namespace LmpClient.Systems.Coop
             }
 
             LunaLog.Log($"[Coop] Editor: loading the shared build ({Shared.Parts.Count} parts, {Shared.Roots().Count} assemblies)");
+            var carried = keepCraft ? CoopEditorParts.RootPart : null;
+            if (carried != null)
+            {
+                // Back from a revert with a craft: keep working on it.
+                // Launching can give parts new ids (when a vessel in the world uses theirs), so go by the assembly
+                // recorded at launch first, and by shared part ids only for a craft launched some other way.
+                var inBuild = carriedFrom != 0 && Shared.Parts.ContainsKey(carriedFrom) ? carriedFrom
+                    : CoopEditorParts.Subtree(carried).Select(p => p.persistentId).FirstOrDefault(Shared.Parts.ContainsKey);
+                if (inBuild != 0)
+                {
+                    // It was launched from this build: work on that assembly again (the build has the latest of it).
+                    FullRebuild(Shared.RootOf(inBuild));
+                    LunaLog.Log($"[Coop] Editor: back on assembly {_focusRoot}, the craft that was launched");
+                }
+                else
+                {
+                    // A craft from outside the build: it joins the build as an assembly of its own.
+                    KeepShipAndBuildAround(carried);
+                    LunaLog.Log($"[Coop] Editor: added the craft brought back ({CoopEditorParts.Subtree(carried).Count} parts) as an assembly");
+                }
+                Post(Others.Count > 0 ? $"Back in the shared build with {string.Join(", ", Others.ToArray())}; your craft is the one you're on" : "Back in the shared build; your craft is the one you're on");
+                return;
+            }
             FullRebuild();
             Post(Others.Count > 0 ? $"Building together with {string.Join(", ", Others.ToArray())}" : "Loaded the shared build");
         }
@@ -640,7 +682,7 @@ namespace LmpClient.Systems.Coop
 
             string shipName = null;
             var nameField = EditorLogic.fetch.shipNameField;
-            if (nameField != null && focus != 0 && IsMainFocus() && nameField.text != Shared.ShipName)
+            if (nameField != null && focus != 0 && (setMain || IsMainFocus()) && nameField.text != Shared.ShipName)
                 shipName = nameField.text;
 
             if (ops.Count == 0 && hold == 0 && releases.Count == 0 && !setMain && shipName == null)
@@ -699,9 +741,13 @@ namespace LmpClient.Systems.Coop
                             (ops.Any(o => o.OpKind == EditorOpKind.Remove) ? " removed: " + string.Join(",", ops.Where(o => o.OpKind == EditorOpKind.Remove).Select(o => o.Id.ToString()).ToArray()) : string.Empty));
         }
 
+        /// <summary>
+        /// Whether this game works on the build's craft. An assembly the server doesn't have yet counts only when
+        /// this game's publish makes it the craft (a load or New while on the craft): see setMain in Publish.
+        /// </summary>
         private bool IsMainFocus() =>
-            Shared.MainRoot == 0 || !Shared.Parts.ContainsKey(Shared.MainRoot) || !Shared.Parts.ContainsKey(_focusRoot) ||
-            Shared.RootOf(_focusRoot) == Shared.MainRoot;
+            Shared.MainRoot == 0 || !Shared.Parts.ContainsKey(Shared.MainRoot) ||
+            (Shared.Parts.ContainsKey(_focusRoot) && Shared.RootOf(_focusRoot) == Shared.MainRoot);
 
         private void SendPose()
         {
@@ -724,8 +770,37 @@ namespace LmpClient.Systems.Coop
 
         #region Applying the shared build
 
-        /// <summary>Builds the whole editor from the shared build (on joining).</summary>
-        private void FullRebuild()
+        /// <summary>
+        /// Keeps this game's ship (a craft brought back from a revert) and builds every shared assembly loose around
+        /// it; the next publish adds the ship to the build as an assembly of its own.
+        /// </summary>
+        private void KeepShipAndBuildAround(Part shipRoot)
+        {
+            _applying = true;
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                var e = EditorLogic.fetch;
+                foreach (var p in Part.allParts.ToArray())
+                    if (p != null && p.parent == null && p != shipRoot && (e.ship == null || !e.ship.Contains(p)))
+                        UnityEngine.Object.DestroyImmediate(p.gameObject);
+                if (CoopEditorParts.SelectedPart == null) CoopEditorParts.SelectedPart = null;
+                _ghosts.Clear();
+
+                var doc = View();
+                foreach (var r in doc.Roots()) BuildLoose(doc, r);
+                _focusRoot = shipRoot.persistentId;
+            }
+            finally
+            {
+                _applying = false;
+            }
+            AfterRebuild(watch);
+            Publish(force: true);
+        }
+
+        /// <summary>Builds the whole editor from the shared build (on joining), working on focusRoot's assembly if given.</summary>
+        private void FullRebuild(uint focusRoot = 0)
         {
             _applying = true;
             var watch = Stopwatch.StartNew();
@@ -741,7 +816,8 @@ namespace LmpClient.Systems.Coop
 
                 var doc = View();
                 var roots = doc.Roots();
-                var focus = doc.Parts.ContainsKey(doc.MainRoot) ? doc.RootOf(doc.MainRoot) : roots.OrderByDescending(r => doc.Tree(r).Count).First();
+                var focus = focusRoot != 0 && doc.Parts.ContainsKey(focusRoot) ? doc.RootOf(focusRoot)
+                    : doc.Parts.ContainsKey(doc.MainRoot) ? doc.RootOf(doc.MainRoot) : roots.OrderByDescending(r => doc.Tree(r).Count).First();
                 BuildShip(doc, focus, freshHistory: true);
                 foreach (var r in roots)
                     if (r != focus) BuildLoose(doc, r);

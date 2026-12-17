@@ -79,6 +79,8 @@ namespace LmpClient.Systems.Coop
 
         /// <summary>Crafts this game rolled out, by vessel id, for reverting to the editor.</summary>
         private static readonly Dictionary<Guid, ConfigNode> Crafts = new Dictionary<Guid, ConfigNode>();
+        /// <summary>The shared-build assembly each launch came from (0: not from a shared build), for a revert to the editor.</summary>
+        private static readonly Dictionary<Guid, uint> CraftAssemblies = new Dictionary<Guid, uint>();
 
         private static PendingReload _reload;
 
@@ -437,11 +439,17 @@ namespace LmpClient.Systems.Coop
 
             if (r.Editor != null)
             {
+                // Let the Space Center finish setting up its UI first: opening the editor before that leaves stale
+                // stock apps (the Engineer's Report) behind that throw on every editor change.
+                if (!ApplicationLauncher.Ready) return;
                 _reload = null;
                 if (Crafts.TryGetValue(r.EditorVessel, out var craft))
                 {
                     ShipConstruction.ShipConfig = craft;
                     EditorDriver.StartupBehaviour = EditorDriver.StartupBehaviours.LOAD_FROM_CACHE;
+                    // Joining the shared build must keep this craft, not swap it for the build's.
+                    CoopEditorSystem.KeepCraftOnJoin = true;
+                    CoopEditorSystem.CarriedFromAssembly = CraftAssemblies.TryGetValue(r.EditorVessel, out var assembly) ? assembly : 0;
                 }
                 else
                 {
@@ -489,6 +497,8 @@ namespace LmpClient.Systems.Coop
         {
             if (!Active || vessel == null) return;
             if (construct != null) Crafts[vessel.id] = construct.SaveShip();
+            CraftAssemblies[vessel.id] = CoopEditorSystem.LastLaunchedAssembly;
+            CoopEditorSystem.LastLaunchedAssembly = 0;
             MainSystem.Singleton.StartCoroutine(SendLaunchSave(vessel.id, vessel.vesselName));
         }
 

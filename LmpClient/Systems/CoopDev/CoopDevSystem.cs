@@ -207,22 +207,7 @@ namespace LmpClient.Systems.CoopDev
                         var path = Path.Combine(MainSystem.KspPath, arg);
                         if (!File.Exists(path)) return "no craft at " + path;
                         var craftNode = ConfigNode.Load(path);
-                        // Like KSP's "launch site not clear" recovery: remove leftovers nobody controls first.
-                        foreach (var left in Coop.CoopLaunchSite.VesselsAt("LaunchPad"))
-                        {
-                            if (!string.IsNullOrEmpty(left.Owner)) continue;
-                            Log($"launch: recovering leftover {left.Name}");
-                            // Recover like KSP's prompt does: the crew goes home (Available), not Missing.
-                            var leftover = FlightGlobals.FindVessel(left.Id);
-                            var crew = leftover != null ? (leftover.loaded ? leftover.GetVesselCrew() : leftover.protoVessel.GetVesselCrew()) : new List<ProtoCrewMember>();
-                            foreach (var k in crew)
-                            {
-                                k.rosterStatus = ProtoCrewMember.RosterStatus.Available;
-                                KerbalSys.KerbalSystem.Singleton.MessageSender.SendKerbal(k);
-                            }
-                            VesselRemoveSystem.Singleton.MessageSender.SendVesselRemove(left.Id, true, "launch site clear");
-                            VesselRemoveSystem.Singleton.KillVessel(left.Id, true, "launch site clear");
-                        }
+                        RecoverLeftovers("LaunchPad");
                         // Pick the crew after recovering leftovers, so their kerbals are free again.
                         var manifest = VesselCrewManifest.FromConfigNode(craftNode);
                         manifest = HighLogic.CurrentGame.CrewRoster.DefaultCrewForVessel(craftNode, manifest);
@@ -438,6 +423,28 @@ namespace LmpClient.Systems.CoopDev
                     sb.AppendLine($"{kv.Key}={kv.Value}");
             }
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Like KSP's "launch site not clear" recovery: removes the vessels nobody controls from a launch site,
+        /// and their crew goes home (Available), not Missing.
+        /// </summary>
+        internal static void RecoverLeftovers(string site)
+        {
+            foreach (var left in Coop.CoopLaunchSite.VesselsAt(site))
+            {
+                if (!string.IsNullOrEmpty(left.Owner)) continue;
+                Log($"launch: recovering leftover {left.Name}");
+                var leftover = FlightGlobals.FindVessel(left.Id);
+                var crew = leftover != null ? (leftover.loaded ? leftover.GetVesselCrew() : leftover.protoVessel.GetVesselCrew()) : new List<ProtoCrewMember>();
+                foreach (var k in crew)
+                {
+                    k.rosterStatus = ProtoCrewMember.RosterStatus.Available;
+                    KerbalSys.KerbalSystem.Singleton.MessageSender.SendKerbal(k);
+                }
+                VesselRemoveSystem.Singleton.MessageSender.SendVesselRemove(left.Id, true, "launch site clear");
+                VesselRemoveSystem.Singleton.KillVessel(left.Id, true, "launch site clear");
+            }
         }
     }
 
