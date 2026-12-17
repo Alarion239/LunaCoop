@@ -177,6 +177,43 @@ namespace LmpClient.Systems.VesselPositionSys
         }
 
         /// <summary>
+        /// LunaCoop: while the co-op stream places this vessel, these updates are not applied. Still take in the newest
+        /// one, as both the start and the end of the interpolation, so that when the stream lets go (the vessel left
+        /// loading range, or its stream went quiet) this holds the newest known pose and carries on from it. Otherwise
+        /// it would resume from the pose it had when the stream took over (a rocket's launch pad) and replay everything
+        /// queued since: a distant vessel then jumps back into loading range, gets loaded, is placed far away again by
+        /// the stream, and so on.
+        /// </summary>
+        public void KeepOnlyNewest()
+        {
+            if (Body == null || !VesselPositionSystem.TargetVesselUpdateQueue.TryGetValue(VesselId, out var queue)) return;
+            VesselPositionUpdate newest = null;
+            while (queue.TryDequeue(out var update))
+            {
+                if (newest != null) queue.Recycle(newest);
+                newest = update;
+            }
+            if (newest == null) return;
+
+            if (Target == null)
+            {
+                GameTimeStamp = newest.GameTimeStamp;
+                PingSec = 0;
+                CopyFrom(newest);
+                Target = newest;
+            }
+            else
+            {
+                CopyFrom(newest);
+                Target.CopyFrom(newest);
+                queue.Recycle(newest);
+            }
+            CurrentFrame = 0;
+            AdjustExtraInterpolationTimes();
+            InitializeOrbits();
+        }
+
+        /// <summary>
         /// Call this method to apply a vessel update using interpolation and advance the frame count
         /// </summary>
         public void ApplyInterpolatedVesselUpdate()

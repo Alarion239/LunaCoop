@@ -290,7 +290,10 @@ namespace LmpClient.Systems.Coop
             vessel = FlightGlobals.FindVessel(r.VesselId);
             if (vessel == null || !vessel.loaded) return false;
             if (vessel.packed && !CanDrivePacked(vessel)) return false;
-            if (r.FlyByWireVessel != null && r.FlyByWireVessel != vessel) return false;
+            // Bound to another object: let go, and the next check binds to this one. ReferenceEquals, because Unity's
+            // == says a destroyed vessel (one LMP just reloaded from new ship data) equals null, and the replica would
+            // keep "driving" the dead object while the new copy flew on its own.
+            if (r.Driving && !ReferenceEquals(r.FlyByWireVessel, vessel)) return false;
             return true;
         }
 

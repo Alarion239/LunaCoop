@@ -232,6 +232,14 @@ namespace LmpClient.Systems.VesselProtoSys
                     if (!keyVal.Value.TryPeek(out var vesselProto)) continue;
                     if (vesselProto.GameTime > TimeSyncSystem.UniversalTime) continue;
 
+                    //LunaCoop: another game's separation of this vessel (or the one creating it) is still waiting its
+                    //turn here; decouples and undocks are replayed at their game time and the ship data can be due
+                    //first. Applying it now would rebuild the vessel being separated (the separation then finds
+                    //nothing to separate) or load the new piece before the separation creates it a second time.
+                    if (VesselDecoupleSys.VesselDecoupleSystem.Singleton.IsPending(keyVal.Key) ||
+                        VesselUndockSys.VesselUndockSystem.Singleton.IsPending(keyVal.Key))
+                        continue;
+
                     //Delay incoming proto applies briefly after local topology mutations.
                     if (LocalTopologyTracker.IsQuarantined(keyVal.Key, out var firstObservation))
                     {

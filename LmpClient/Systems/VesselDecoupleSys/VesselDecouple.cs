@@ -40,14 +40,15 @@ namespace LmpClient.Systems.VesselDecoupleSys
                     // A co-op replica: separate from exactly where the other game had it, not from the last physics step.
                     Coop.CoopReplicaSystem.Singleton.PlaceNow(protoPart.partRef.vessel);
                     protoPart.partRef.decouple(BreakForce);
-                    protoPart.partRef.vessel.id = NewVesselId;
+                    if (VesselLoader.AdoptSplitPiece(protoPart.partRef.vessel, NewVesselId, "Remote decouple"))
+                    {
+                        LockSystem.Singleton.FireVesselLocksEvents(NewVesselId);
 
-                    LockSystem.Singleton.FireVesselLocksEvents(NewVesselId);
+                        //Forcefully set the vessel as immortal
+                        protoPart.partRef.vessel.SetImmortal(true);
 
-                    //Forcefully set the vessel as immortal
-                    protoPart.partRef.vessel.SetImmortal(true);
-
-                    VesselPositionSystem.Singleton.ForceUpdateVesselPosition(NewVesselId);
+                        VesselPositionSystem.Singleton.ForceUpdateVesselPosition(NewVesselId);
+                    }
 
                     VesselDecoupleSystem.Singleton.IgnoreEvents = false;
                     VesselDecoupleSystem.Singleton.ManuallyDecouplingVesselId = Guid.Empty;

@@ -98,7 +98,11 @@ namespace LmpClient.Systems.VesselPositionSys
             foreach (var keyVal in CurrentVesselUpdate)
             {
                 //LunaCoop: vessels drawn from the co-op motion stream are placed by CoopReplicaSystem
-                if (CoopReplicaSystem.Singleton.IsDriving(keyVal.Key)) continue;
+                if (CoopReplicaSystem.Singleton.IsDriving(keyVal.Key))
+                {
+                    keyVal.Value.KeepOnlyNewest();
+                    continue;
+                }
                 keyVal.Value.ApplyInterpolatedVesselUpdate();
             }
 

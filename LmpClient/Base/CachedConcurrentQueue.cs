@@ -1,4 +1,5 @@
-﻿using System.Collections.Concurrent;
+﻿using System;
+using System.Collections.Concurrent;
 using LmpCommon.Message.Interface;
 
 namespace LmpClient.Base
@@ -35,6 +36,14 @@ namespace LmpClient.Base
         public virtual bool TryPeek(out T result)
         {
             return Queue.TryPeek(out result);
+        }
+
+        /// <summary>True if any queued item matches (searches a snapshot of the queue).</summary>
+        public bool Any(Func<T, bool> predicate)
+        {
+            foreach (var item in Queue)
+                if (predicate(item)) return true;
+            return false;
         }
 
         public virtual void Clear()

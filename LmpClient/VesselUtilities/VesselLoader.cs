@@ -59,6 +59,67 @@ namespace LmpClient.VesselUtilities
         }
 
         /// <summary>
+        /// Gives a piece that just separated here, replaying another game's decouple or undock, the id that game gave
+        /// it. The other game also sends the piece's full ship data, on another channel, and that can arrive first
+        /// (packet loss, or a clock adjustment that makes both due in the same frame). The piece is then already
+        /// loaded under that id, and renaming the new piece would leave two vessels with one id: one replayed from the
+        /// stream, the other flying on its own, and a player who switches to it can get the wrong one (the other game
+        /// then sees a different vessel from the one being flown). Keep a single copy: the one the player is already
+        /// in, otherwise the piece that separated here, which separated exactly where the other game had it.
+        /// Returns false if the new piece was dropped.
+        /// </summary>
+        public static bool AdoptSplitPiece(Vessel piece, Guid newId, string what)
+        {
+            Vessel twin = null;
+            foreach (var v in FlightGlobals.Vessels)
+            {
+                if (v != null && v != piece && v.id == newId)
+                {
+                    twin = v;
+                    break;
+                }
+            }
+
+            if (twin == null)
+            {
+                piece.id = newId;
+                return true;
+            }
+
+            if (twin == FlightGlobals.ActiveVessel)
+            {
+                LunaLog.Log($"[LMP]: {what}: {twin.vesselName} ({newId}) was already loaded from its ship data and is being flown; dropping the copy that separated here");
+                DestroyVesselObject(piece);
+                return false;
+            }
+
+            LunaLog.Log($"[LMP]: {what}: {twin.vesselName} ({newId}) was already loaded from its ship data; replacing it with the copy that separated here");
+            DestroyVesselObject(twin);
+            piece.id = newId;
+            return true;
+        }
+
+        /// <summary>
+        /// Removes one vessel object from the game without Vessel.Die(), so nothing treats it as destroyed (no removal
+        /// is sent to the server, no locks are released). Only that object's own ProtoVessel leaves the flight state;
+        /// another vessel with the same id keeps its own.
+        /// </summary>
+        public static void DestroyVesselObject(Vessel vessel)
+        {
+            if (vessel == null) return;
+            FlightGlobals.RemoveVessel(vessel);
+            var proto = vessel.protoVessel;
+            if (proto != null)
+                HighLogic.CurrentGame?.flightState?.protoVessels.RemoveAll(p => p == proto);
+            vessel.gameObject.SetActive(false);
+            foreach (var part in vessel.parts)
+            {
+                if (part) Object.Destroy(part.gameObject);
+            }
+            Object.Destroy(vessel.gameObject);
+        }
+
+        /// <summary>
         /// Cheap in-place proto swap for scenes where peer vessels are not physically
         /// visible (currently SPACECENTER and EDITOR). Updates the existing
         /// <see cref="Vessel"/>'s <c>protoVessel</c> backreference, replaces the entry

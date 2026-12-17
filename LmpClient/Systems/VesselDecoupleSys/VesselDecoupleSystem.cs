@@ -18,6 +18,12 @@ namespace LmpClient.Systems.VesselDecoupleSys
         public bool IgnoreEvents { get; set; }
         public Guid ManuallyDecouplingVesselId { get; set; }
 
+        /// <summary>
+        /// Test harness only: replay other games' decouples this many seconds late, and let the separated piece's ship
+        /// data load before that (as when the decouple message itself arrives late). 0 = normal.
+        /// </summary>
+        public static double TestLateSeconds { get; set; }
+
         #endregion
 
         #region Base overrides        
@@ -52,7 +58,7 @@ namespace LmpClient.Systems.VesselDecoupleSys
         {
             foreach (var keyVal in VesselDecouples)
             {
-                while (keyVal.Value.TryPeek(out var update) && update.GameTime <= TimeSyncSystem.UniversalTime)
+                while (keyVal.Value.TryPeek(out var update) && update.GameTime + TestLateSeconds <= TimeSyncSystem.UniversalTime)
                 {
                     keyVal.Value.TryDequeue(out update);
                     update.ProcessDecouple();
@@ -64,6 +70,19 @@ namespace LmpClient.Systems.VesselDecoupleSys
         #endregion
 
         #region Public methods
+
+        /// <summary>
+        /// True while another game's decouple of this vessel, or one that creates it, waits here to be replayed.
+        /// </summary>
+        public bool IsPending(Guid vesselId)
+        {
+            foreach (var keyVal in VesselDecouples)
+            {
+                if (keyVal.Key == vesselId && !keyVal.Value.IsEmpty) return true;
+                if (TestLateSeconds <= 0 && keyVal.Value.Any(d => d.NewVesselId == vesselId)) return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// Removes a vessel from the system

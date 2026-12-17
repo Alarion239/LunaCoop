@@ -54,14 +54,15 @@ namespace LmpClient.Systems.VesselUndockSys
 
                     Coop.CoopReplicaSystem.Singleton.PlaceNow(protoPart.partRef.vessel);
                     protoPart.partRef.Undock(DockedInfo);
-                    protoPart.partRef.vessel.id = NewVesselId;
+                    if (VesselLoader.AdoptSplitPiece(protoPart.partRef.vessel, NewVesselId, "Remote undock"))
+                    {
+                        LockSystem.Singleton.FireVesselLocksEvents(NewVesselId);
 
-                    LockSystem.Singleton.FireVesselLocksEvents(NewVesselId);
+                        //Forcefully set the vessel as immortal
+                        protoPart.partRef.vessel.SetImmortal(true);
 
-                    //Forcefully set the vessel as immortal
-                    protoPart.partRef.vessel.SetImmortal(true);
-
-                    VesselPositionSystem.Singleton.ForceUpdateVesselPosition(NewVesselId);
+                        VesselPositionSystem.Singleton.ForceUpdateVesselPosition(NewVesselId);
+                    }
 
                     VesselUndockSystem.Singleton.IgnoreEvents = false;
                     VesselUndockSystem.Singleton.ManuallyUndockingVesselId = Guid.Empty;

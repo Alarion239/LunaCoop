@@ -66,6 +66,19 @@ namespace LmpClient.Systems.VesselUndockSys
         #region Public methods
 
         /// <summary>
+        /// True while another game's undock of this vessel, or one that creates it, waits here to be replayed.
+        /// </summary>
+        public bool IsPending(Guid vesselId)
+        {
+            foreach (var keyVal in VesselUndocks)
+            {
+                if (keyVal.Key == vesselId && !keyVal.Value.IsEmpty) return true;
+                if (keyVal.Value.Any(d => d.NewVesselId == vesselId)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Removes a vessel from the system
         /// </summary>
         public void RemoveVessel(Guid vesselId)
