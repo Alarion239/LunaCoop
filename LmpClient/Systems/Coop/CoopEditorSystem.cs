@@ -1077,16 +1077,21 @@ namespace LmpClient.Systems.Coop
         {
             // Parts settle their module state over the first frames: take that in as the base, so it isn't sent back.
             // How parts hang together is never taken in: a part the player attached meanwhile must still go out.
+            // Nor are fuel amounts or placement: they never settle by themselves (measured: what settles is staging
+            // order and module state), so a change there is the player's, e.g. a fuel slider moved right after a rebuild.
             var local = ScanLocal();
             foreach (var id in _rebase)
                 if (local.TryGetValue(id, out var lp) && _known.TryGetValue(id, out var built))
                 {
-                    var drift = EditorRecord.MakePatch(built, CoopEditorParts.Record(lp.Part), key => !IsTopology(key));
+                    var drift = EditorRecord.MakePatch(built, CoopEditorParts.Record(lp.Part), key => !IsTopology(key) && !IsPlayerEdit(key));
                     if (drift != null) _known[id] = EditorRecord.ApplyPatch(built, drift);
                     _scope[id] = lp.Scope;
                 }
             _rebase.Clear();
         }
+
+        private static bool IsPlayerEdit(string key) =>
+            key.StartsWith("RESOURCE:", StringComparison.Ordinal) || key == "pos" || key == "rot" || key == "attRot" || key == "attRot0";
 
         private static bool IsTopology(string key) =>
             key.StartsWith("link:", StringComparison.Ordinal) || key.StartsWith("sym:", StringComparison.Ordinal) ||
