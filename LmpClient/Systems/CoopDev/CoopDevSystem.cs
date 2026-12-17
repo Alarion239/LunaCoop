@@ -325,6 +325,12 @@ namespace LmpClient.Systems.CoopDev
                         ScreenCapture.CaptureScreenshot(file);
                         return "screenshot " + file;
                     }
+                case "options":
+                    // Open or close LMP's Options window (for screenshots).
+                    Windows.Options.OptionsWindow.Singleton.Display = arg != "off";
+                    Windows.Options.OptionsWindow._showGeneralSettings = arg == "general";
+                    Windows.Options.OptionsWindow._scrollPos = new Vector2(0, arg == "general" ? 10000 : 0);
+                    return "options " + (arg != "off" ? "open" : "closed");
                 case "reverteditor":
                     FlightDriver.RevertToPrelaunch(arg == "SPH" ? EditorFacility.SPH : EditorFacility.VAB);
                     return "revert to editor requested";

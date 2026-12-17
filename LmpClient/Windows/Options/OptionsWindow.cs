@@ -11,14 +11,15 @@ namespace LmpClient.Windows.Options
         #region Fields
 
         private const float WindowHeight = 400;
-        private const float WindowWidth = 300;
+        private const float WindowWidth = 365; // LunaCoop: room for the scroll bar
         private const float UniverseConverterWindowHeight = 300;
         private const float UniverseConverterWindowWidth = 200;
 
         private static Color _tempColor = new Color(1f, 1f, 1f, 1f);
 
         private static GUIStyle _tempColorLabelStyle;
-        private static bool _showGeneralSettings;
+        internal static bool _showGeneralSettings;
+        internal static Vector2 _scrollPos;
         private static bool _showBadNetworkSimulationSettings;
         private static bool _showAdvancedNetworkSettings;
         private static bool _showClockOffsetSettings;

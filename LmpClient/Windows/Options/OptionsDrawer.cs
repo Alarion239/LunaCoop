@@ -21,6 +21,8 @@ namespace LmpClient.Windows.Options
             //Player color
             GUILayout.BeginVertical();
             GUI.DragWindow(MoveRect);
+            // LunaCoop: scroll instead of growing past the bottom of the screen when a section is open.
+            _scrollPos = GUILayout.BeginScrollView(_scrollPos, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUILayout.MaxHeight(Screen.height * 0.8f));
             GUILayout.BeginHorizontal();
             GUILayout.Label(LocalizationContainer.OptionsWindowText.Language);
             if (GUILayout.Button(LocalizationContainer.GetCurrentLanguageAsText()))
@@ -86,6 +88,7 @@ namespace LmpClient.Windows.Options
 #if DEBUG
             DrawAdvancedDebugOptions();
 #endif
+            GUILayout.EndScrollView();
             GUILayout.FlexibleSpace();
             GUILayout.EndVertical();
         }
@@ -113,16 +116,14 @@ namespace LmpClient.Windows.Options
                     SettingsSystem.SaveSettings();
                 }
 
-                GUILayout.BeginHorizontal();
                 var sessionLog = GUILayout.Toggle(SettingsSystem.CurrentSettings.CoopSessionLog, "Co-op session log (for bug reports)");
                 if (sessionLog != SettingsSystem.CurrentSettings.CoopSessionLog)
                 {
                     SettingsSystem.CurrentSettings.CoopSessionLog = sessionLog;
                     SettingsSystem.SaveSettings();
                 }
-                if (LmpClient.Systems.Coop.CoopSessionLog.Folder != null && GUILayout.Button("Open folder", GUILayout.ExpandWidth(false)))
+                if (LmpClient.Systems.Coop.CoopSessionLog.Folder != null && GUILayout.Button("Open the session logs folder"))
                     Application.OpenURL(new Uri(System.IO.Path.GetDirectoryName(LmpClient.Systems.Coop.CoopSessionLog.Folder) + System.IO.Path.DirectorySeparatorChar).AbsoluteUri);
-                GUILayout.EndHorizontal();
             }
         }
 

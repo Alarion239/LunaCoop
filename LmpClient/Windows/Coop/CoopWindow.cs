@@ -603,17 +603,27 @@ namespace LmpClient.Windows.Coop
                 return;
             }
             var target = FlightGlobals.FindVessel(vesselId);
-            if (target == null) return;
+            var from = FlightGlobals.ActiveVessel;
+            if (target == null)
+            {
+                LunaLog.LogWarning($"[LMP]: [Coop] Join: vessel {vesselId} is not in this game");
+                return;
+            }
             if (HighLogic.LoadedSceneIsFlight && target.loaded)
             {
+                LunaLog.Log($"[LMP]: [Coop] Join: switching from {from?.vesselName ?? "nothing"} to {target.vesselName} ({vesselId}), {Distance(from, target)}");
                 VesselSwitcherSystem.Singleton.SwitchToVessel(target);
                 return;
             }
             // Far away (or not in flight): what the map view and the Tracking Station do, reload flight focused on it.
             var index = FlightGlobals.Vessels.IndexOf(target);
             if (index < 0) return;
+            LunaLog.Log($"[LMP]: [Coop] Join: reloading flight on {target.vesselName} ({vesselId}) from {from?.vesselName ?? HighLogic.LoadedScene.ToString()}, {Distance(from, target)}");
             FlightDriver.StartAndFocusVessel(HighLogic.CurrentGame.Updated(), index);
         }
+
+        private static string Distance(Vessel a, Vessel b) =>
+            a == null || b == null || a.mainBody != b.mainBody ? "different place" : $"{(a.GetWorldPos3D() - b.GetWorldPos3D()).magnitude:F0} m apart";
 
         private static void Dot(Color c)
         {
