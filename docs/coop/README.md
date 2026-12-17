@@ -165,6 +165,8 @@ Measured on a rocket under full thrust at 150–400 m/s. Other cases at 60–100
 - The server keeps the last 5 quicksaves and the last 10 launch saves; named saves are kept until you delete
   them from `Universe/CoopSaves` on the server.
 - Both players must run the same LunaCoop build.
+- Each game keeps a session log in `GameData/LunaMultiplayer/Logs` (events, status snapshots, ship tracks; the newest 10
+  KSP runs). Send it with any bug report; see [playtest.md](playtest.md#5-afterwards).
 
 ## Server notes
 

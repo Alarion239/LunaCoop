@@ -31,7 +31,27 @@ namespace LmpClient.Systems.CoopDev
         {
             SetupRoutine(new RoutineDefinition(250, RoutineExecution.Update, Tick));
             SetupRoutine(new RoutineDefinition(0, RoutineExecution.LateUpdate, Track));
+            SetupRoutine(new RoutineDefinition(250, RoutineExecution.Update, Coop.CoopSessionLog.SessionTick));
+            SetupRoutine(new RoutineDefinition(0, RoutineExecution.LateUpdate, Coop.CoopSessionLog.SessionTrack));
         }
+
+        internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva";
+
+        /// <summary>One track.csv row: the body-fixed pose of a loaded vessel (see <see cref="TrackHeader"/>).</summary>
+        internal static string TrackRow(Vessel v, double ut)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var p = Coop.CoopFrames.WorldToBodyPos(v.mainBody, v.vesselTransform.position);
+            var r = Coop.CoopFrames.WorldToBodyRot(v.mainBody, v.vesselTransform.rotation);
+            return string.Join(",", ut.ToString("F4", inv), v.id.ToString(), v.mainBody.flightGlobalsIndex.ToString(inv),
+                p.x.ToString("F4", inv), p.y.ToString("F4", inv), p.z.ToString("F4", inv),
+                r.x.ToString("F6", inv), r.y.ToString("F6", inv), r.z.ToString("F6", inv), r.w.ToString("F6", inv),
+                Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? "1" : "0", v.packed ? "1" : "0",
+                Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut), AppliedGap(v, p), EvaState(v));
+        }
+
+        /// <summary>The status snapshot (also written to the harness's coop-status.txt).</summary>
+        internal static string StatusText() => BuildStatus();
 
         private static float _trackUntil;
         private static double _lastTrackUt;
@@ -76,17 +96,10 @@ namespace LmpClient.Systems.CoopDev
             var ut = Planetarium.GetUniversalTime();
             if (ut <= _lastTrackUt) return;
             _lastTrackUt = ut;
-            var inv = CultureInfo.InvariantCulture;
             foreach (var v in FlightGlobals.VesselsLoaded)
             {
                 if (v == null || v.mainBody == null) continue;
-                var p = Coop.CoopFrames.WorldToBodyPos(v.mainBody, v.vesselTransform.position);
-                var r = Coop.CoopFrames.WorldToBodyRot(v.mainBody, v.vesselTransform.rotation);
-                _trackWriter.WriteLine(string.Join(",", ut.ToString("F4", inv), v.id.ToString(), v.mainBody.flightGlobalsIndex.ToString(inv),
-                    p.x.ToString("F4", inv), p.y.ToString("F4", inv), p.z.ToString("F4", inv),
-                    r.x.ToString("F6", inv), r.y.ToString("F6", inv), r.z.ToString("F6", inv), r.w.ToString("F6", inv),
-                    Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? "1" : "0", v.packed ? "1" : "0",
-                    Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut), AppliedGap(v, p), EvaState(v)));
+                _trackWriter.WriteLine(TrackRow(v, ut));
             }
         }
 
@@ -288,6 +301,9 @@ namespace LmpClient.Systems.CoopDev
                     TimeWarp.fetch.Mode = TimeWarp.Modes.LOW;
                     TimeWarp.SetRate(int.Parse(arg), false);
                     return "requested physics " + arg;
+                case "latedecouples":
+                    VesselDecoupleSys.VesselDecoupleSystem.TestLateSeconds = double.Parse(arg, CultureInfo.InvariantCulture);
+                    return "replaying decouples " + arg + " s late";
                 case "stopwarp":
                     TimeWarp.SetRate(0, false);
                     return "requested stop";
@@ -345,7 +361,7 @@ namespace LmpClient.Systems.CoopDev
                         var seconds = arg.Length > 0 ? float.Parse(arg, CultureInfo.InvariantCulture) : 20f;
                         _trackWriter?.Close();
                         _trackWriter = new StreamWriter(Path.Combine(DataDir, "coop-track.csv"), false);
-                        _trackWriter.WriteLine("ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva");
+                        _trackWriter.WriteLine(TrackHeader);
                         _trackUntil = Time.realtimeSinceStartup + seconds;
                         _lastTrackUt = 0;
                         return $"tracking for {seconds}s";

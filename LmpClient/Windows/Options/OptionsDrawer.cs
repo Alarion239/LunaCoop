@@ -112,6 +112,17 @@ namespace LmpClient.Windows.Options
                     SettingsSystem.CurrentSettings.IgnoreSyncChecks = settingSyncCheck;
                     SettingsSystem.SaveSettings();
                 }
+
+                GUILayout.BeginHorizontal();
+                var sessionLog = GUILayout.Toggle(SettingsSystem.CurrentSettings.CoopSessionLog, "Co-op session log (for bug reports)");
+                if (sessionLog != SettingsSystem.CurrentSettings.CoopSessionLog)
+                {
+                    SettingsSystem.CurrentSettings.CoopSessionLog = sessionLog;
+                    SettingsSystem.SaveSettings();
+                }
+                if (LmpClient.Systems.Coop.CoopSessionLog.Folder != null && GUILayout.Button("Open folder", GUILayout.ExpandWidth(false)))
+                    Application.OpenURL(new Uri(System.IO.Path.GetDirectoryName(LmpClient.Systems.Coop.CoopSessionLog.Folder) + System.IO.Path.DirectorySeparatorChar).AbsoluteUri);
+                GUILayout.EndHorizontal();
             }
         }
 

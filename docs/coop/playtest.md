@@ -31,5 +31,20 @@ Tick each line. When something is off, note the time (clock on your wall), and c
 - [ ] Load a save from the Space Center the same way.
 
 ## 5. Afterwards
-If anything was off, send both players' `KSP.log` (in the KSP folder, next to `KSP_x64.exe` on Windows and next to
-`KSP.app` on a Mac), with the times you noted. Send them before starting KSP again, which overwrites the file.
+Both games keep a session log (on by default: Options, General settings, "Co-op session log"; "Open folder" there
+opens it). Each start of KSP makes a new folder in `GameData/LunaMultiplayer/Logs`, named after the date and time, for
+example `Session-2026-12-17_20-05-12`, and the newest 10 are kept. Restarting KSP does not lose it.
+
+If anything was off, send both players' session folders from that evening (zip the `Logs` folder), with the times you
+noted. The `KSP.log` next to the game (`KSP_x64.exe` on Windows, `KSP.app` on a Mac) helps too, but only until KSP
+starts again, which overwrites it.
+
+What is in a session folder:
+- `events.log`: every LunaCoop/LMP log line and every error, stamped with UTC time and game time, so both players'
+  logs line up.
+- `status.log`: a snapshot every 2 s: scene, connection and packet size, game time and warp, the ship flown and who
+  controls it, every ship nearby, and how far behind each replayed ship is.
+- `track.csv`: where every nearby ship was, 5 times a second. `Scripts/coop-compare-tracks.py A.csv B.csv` shows how
+  far each game's view of the other player's ships was from where they really were, and when it was worst.
+
+A session folder grows by a few MB per hour of flying.

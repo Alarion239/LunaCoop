@@ -28,6 +28,9 @@ namespace LmpClient.Systems.SettingsSys
         public int ChatBuffer { get; set; } = 30;
         public bool AutoExpandMtu { get; set; } = false;
         public float TimeoutSeconds { get; set; } = 15;
+
+        /// <summary>LunaCoop: keep a session log (events, status, vessel tracks) under GameData/LunaMultiplayer/Logs.</summary>
+        public bool CoopSessionLog { get; set; } = true;
         public ServerFilters ServerFilters { get; set; } = new ServerFilters();
 
         /// <summary>
