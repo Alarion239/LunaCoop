@@ -8,14 +8,13 @@ namespace LmpClient.VesselUtilities
     /// any casing) in the <c>DISCOVERY</c> sub-node of a vessel <see cref="ConfigNode"/>.
     ///
     /// Why this exists at all: stock KSP serialises <see cref="DiscoveryInfo"/>'s
-    /// <c>lifetime</c> / <c>refTime</c> / <c>lastObservedTime</c> via the default
-    /// <see cref="double.ToString()"/>, which emits the literal string <c>"Infinity"</c> for
-    /// <see cref="double.PositiveInfinity"/>. On load it parses them back via the single-arg
-    /// <see cref="double.Parse(string)"/> inside <c>DiscoveryInfo.Load</c>, which throws
-    /// <see cref="FormatException"/> on the <c>"Infinity"</c> token across the Mono runtime
-    /// / cultures KSP ships on. Once the parse throws, <c>ProtoVessel.Load</c> unwinds
-    /// half-instantiated and the vessel is dead on this client every time the server resends
-    /// it.
+    /// <c>lifetime</c> / <c>refTime</c> / <c>lastObservedTime</c> via <see cref="double.ToString()"/> in the
+    /// game's culture, which for <see cref="double.PositiveInfinity"/> is that language's word ("Infinity",
+    /// "бесконечность", "+unendlich"...), and parses them back with <see cref="double.Parse(string)"/> in the
+    /// reading game's culture, which throws <see cref="FormatException"/> on any other language's word. Once the
+    /// parse throws, <c>ProtoVessel.Load</c> unwinds half-instantiated and the vessel is dead on that client every
+    /// time the server resends it. LunaCoop's sender (VesselSerializer) writes these values as a number every
+    /// culture reads; the passes below cover copies from older clients and values KSP synthesises locally.
     ///
     /// Why two ingress points (and why a shared helper):
     /// <list type="bullet">
@@ -89,9 +88,9 @@ namespace LmpClient.VesselUtilities
         /// sanitiser, so a single log line tells you whether the bad values arrived over
         /// the wire or were synthesised by stock KSP after construction.</param>
         /// <returns>Number of values rewritten (0 when nothing needed fixing).</returns>
-        public static int SanitizeVesselNode(ConfigNode vesselNode, Guid vesselId, string origin)
+        public static int SanitizeVesselNode(ConfigNode vesselNode, Guid vesselId, string origin, bool quiet = false)
         {
-            return SanitizeDiscoveryNode(vesselNode?.GetNode("DISCOVERY"), vesselId, origin);
+            return SanitizeDiscoveryNode(vesselNode?.GetNode("DISCOVERY"), vesselId, origin, quiet);
         }
 
         /// <summary>
@@ -100,16 +99,16 @@ namespace LmpClient.VesselUtilities
         /// <see cref="EnsureSafeDiscoveryInfo"/>, and also exposed for any future caller
         /// that already holds the inner node and just wants the sanitisation step.
         /// </summary>
-        public static int SanitizeDiscoveryNode(ConfigNode discoveryNode, Guid vesselId, string origin)
+        public static int SanitizeDiscoveryNode(ConfigNode discoveryNode, Guid vesselId, string origin, bool quiet = false)
         {
             if (discoveryNode == null) return 0;
 
             var rewrites = 0;
-            rewrites += RewriteNonFiniteDouble(discoveryNode, "lifetime", vesselId, origin);
-            rewrites += RewriteNonFiniteDouble(discoveryNode, "refTime", vesselId, origin);
-            rewrites += RewriteNonFiniteDouble(discoveryNode, "lastObservedTime", vesselId, origin);
+            rewrites += RewriteNonFiniteDouble(discoveryNode, "lifetime", vesselId, origin, quiet);
+            rewrites += RewriteNonFiniteDouble(discoveryNode, "refTime", vesselId, origin, quiet);
+            rewrites += RewriteNonFiniteDouble(discoveryNode, "lastObservedTime", vesselId, origin, quiet);
 
-            if (rewrites > 0)
+            if (rewrites > 0 && !quiet)
             {
                 LunaLog.Log($"[LMP]: Sanitised {rewrites} non-finite DiscoveryInfo value(s) " +
                             $"on vessel {vesselId} ({origin}) to keep ProtoVessel.Load from " +
@@ -261,7 +260,7 @@ namespace LmpClient.VesselUtilities
         /// otherwise non-matching (we deliberately leave malformed-but-finite-looking
         /// strings alone -- those are stock KSP's problem to surface, not ours to mutate).
         /// </summary>
-        private static int RewriteNonFiniteDouble(ConfigNode node, string key, Guid vesselId, string origin)
+        private static int RewriteNonFiniteDouble(ConfigNode node, string key, Guid vesselId, string origin, bool quiet)
         {
             var raw = node.GetValue(key);
             if (string.IsNullOrEmpty(raw)) return 0;
@@ -272,33 +271,37 @@ namespace LmpClient.VesselUtilities
             var replacement = (negative ? -FiniteSentinelSeconds : FiniteSentinelSeconds)
                 .ToString("R", CultureInfo.InvariantCulture);
             node.SetValue(key, replacement);
-            LunaLog.Log($"[LMP]: Vessel {vesselId} ({origin}) DISCOVERY/{key}='{raw}' is " +
+            if (!quiet)
+                LunaLog.Log($"[LMP]: Vessel {vesselId} ({origin}) DISCOVERY/{key}='{raw}' is " +
                         $"non-finite; rewriting to '{replacement}' to survive DiscoveryInfo.Load.");
             return 1;
         }
 
         /// <summary>
-        /// Returns true for the case-insensitive token set { "Infinity", "+Infinity",
-        /// "-Infinity", "NaN" } -- the exact strings stock <see cref="double.ToString()"/>
-        /// emits for the corresponding non-finite values on the cultures KSP ships on
-        /// (InvariantCulture and en-US both use "Infinity" / "NaN"). We deliberately do NOT
-        /// try <see cref="double.TryParse(string,out double)"/> first: the whole reason
-        /// this helper exists is that the runtime parse on these tokens is the bug we are
-        /// working around, so relying on it here would defeat the purpose.
+        /// True for the words a game writes for a non-finite double: stock KSP saves DiscoveryInfo through
+        /// <see cref="double.ToString()"/> in the game's own culture ("Infinity" in English, "бесконечность" in
+        /// Russian, "+unendlich" in German, "+Infini" in French) and reads it back with <see cref="double.Parse(string)"/>
+        /// in the reading game's culture, which only knows its own word: a vessel saved by a game in one language
+        /// throws FormatException when loaded by a game in another (checked with the harness's "parseinf"). The
+        /// English words and this game's own words are recognised.
         /// </summary>
         private static bool IsNonFiniteDoubleToken(string value, out bool negative)
         {
             negative = false;
+            var own = NumberFormatInfo.CurrentInfo;
             if (string.Equals(value, "Infinity", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(value, "+Infinity", StringComparison.OrdinalIgnoreCase))
+                string.Equals(value, "+Infinity", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(value, own.PositiveInfinitySymbol, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
-            if (string.Equals(value, "-Infinity", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(value, "-Infinity", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(value, own.NegativeInfinitySymbol, StringComparison.OrdinalIgnoreCase))
             {
                 negative = true;
                 return true;
             }
+            if (string.Equals(value, own.NaNSymbol, StringComparison.OrdinalIgnoreCase)) return true;
             //NaN has no meaningful sign for our purposes; just treat as positive sentinel.
             return string.Equals(value, "NaN", StringComparison.OrdinalIgnoreCase);
         }

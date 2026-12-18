@@ -102,6 +102,11 @@ namespace LmpClient.VesselUtilities
 
             var vesselId = new Guid(configNode.GetValue("pid"));
 
+            //A vessel's copy goes to games that may run in another language. KSP wrote its never-expiring tracking
+            //times as this game's word for infinity, which a game in another language cannot read (the vessel
+            //then fails to load there); send them as a number every game reads.
+            DiscoveryInfoSanitizer.SanitizeVesselNode(configNode, vesselId, "outgoing", true);
+
             //Defend against NaN orbits
             if (configNode.VesselHasNaNPosition())
             {

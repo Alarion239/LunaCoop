@@ -352,6 +352,47 @@ namespace LmpClient.Systems.CoopDev
                         eva.fsm.RunEvent(match);
                         return $"ran {match.name} -> {eva.fsm.currentStateName}";
                     }
+                case "inplace":
+                    Coop.CoopInPlaceUpdate.Enabled = arg != "off";
+                    return "in-place updates " + (Coop.CoopInPlaceUpdate.Enabled ? "on" : "off");
+                case "resend":
+                    {
+                        // resend <count> [seconds]: send the active vessel <count> times with forceReload over [seconds]
+                        // (what LMP did on a burst of crew/science changes).
+                        var a = arg.Split(' ');
+                        var count = int.Parse(a[0], CultureInfo.InvariantCulture);
+                        var over = a.Length > 1 ? float.Parse(a[1], CultureInfo.InvariantCulture) : 3f;
+                        var target = vessel;
+                        for (var i = 0; i < count; i++)
+                            CoroutineUtil.StartDelayedRoutine("CoopDevResend", () =>
+                                VesselProtoSys.VesselProtoSystem.Singleton.MessageSender.SendVesselMessage(target, true, "harness resend"),
+                                i * over / count);
+                        return $"resending {target.vesselName} {count} times over {over:F1} s";
+                    }
+                case "parseinf":
+                    {
+                        // parseinf: how this KSP parses the tokens KSP writes for an infinite double.
+                        string Try(string text)
+                        {
+                            try { return double.Parse(text).ToString(CultureInfo.InvariantCulture); }
+                            catch (Exception e) { return e.GetType().Name; }
+                        }
+                        var thread = System.Threading.Thread.CurrentThread;
+                        var own = thread.CurrentCulture;
+                        var sb = new System.Text.StringBuilder($"own={own.Name}");
+                        try
+                        {
+                            foreach (var name in new[] { "", "en-US", "ru-RU", "de-DE", "fr-FR", "sv-SE" })
+                            {
+                                thread.CurrentCulture = new CultureInfo(name);
+                                var written = double.PositiveInfinity.ToString();
+                                sb.Append($" | {(name == "" ? "invariant" : name)} writes '{written}', parse('Infinity')={Try("Infinity")}, " +
+                                          $"parse('{written}')={Try(written)}, 0.5 as '{0.5}'");
+                            }
+                        }
+                        finally { thread.CurrentCulture = own; }
+                        return sb.ToString();
+                    }
                 case "push":
                     {
                         // push <east> <north> <up>: instant velocity change (m/s) of the active vessel, e.g. to move a kerbal.
@@ -450,7 +491,18 @@ namespace LmpClient.Systems.CoopDev
                             if (move > maxMove) { maxMove = move; worst = p.partInfo.title; }
                             if (turn > maxTurn) maxTurn = turn;
                         }
-                        return $"{v.vesselName} parts={v.parts.Count} packed={v.packed} sit={v.situation} maxMove={maxMove:F3} m ({worst}) maxTurn={maxTurn:F2} deg";
+                        var up = (v.CoMD - v.mainBody.position).normalized;
+                        Part low = null; var lowH = double.MaxValue;
+                        foreach (var p in v.parts)
+                        {
+                            var h = Vector3d.Dot((Vector3d)p.partTransform.position - v.mainBody.position, up);
+                            if (h < lowH) { lowH = h; low = p; }
+                        }
+                        var lowBuilt = root.partTransform.position + rootRot * (rootOrgRotInv * (low.orgPos - root.orgPos));
+                        var lowUp = Vector3d.Dot((Vector3d)(low.partTransform.position - lowBuilt), up);
+                        var contacts = v.parts.Count(p => p.GroundContact);
+                        return $"{v.vesselName} parts={v.parts.Count} packed={v.packed} sit={v.situation} maxMove={maxMove:F3} m ({worst}) maxTurn={maxTurn:F2} deg " +
+                               $"lowest={low.partInfo.title} {lowUp * 100:F2} cm above its as-built place; parts touching ground={contacts}";
                     }
                 case "contracts":
                     {

@@ -34,8 +34,12 @@ namespace LmpClient.Systems.Coop
         /// Applies <paramref name="copy"/> to <paramref name="vessel"/> in place. False if that cannot be done (not
         /// loaded here, different parts): the caller then loads the copy as LMP always did.
         /// </summary>
+        /// <summary>Test switch (harness "inplace on|off"): off brings back LMP's rebuild of the vessel for every copy.</summary>
+        public static bool Enabled = true;
+
         public static bool TryApply(Vessel vessel, ProtoVessel copy)
         {
+            if (!Enabled) return false;
             if (!CoopReplicaSystem.CoopActive || vessel == null || copy == null || !vessel.loaded) return false;
             var snapshots = copy.protoPartSnapshots;
             if (snapshots == null || snapshots.Count != vessel.parts.Count) return false;

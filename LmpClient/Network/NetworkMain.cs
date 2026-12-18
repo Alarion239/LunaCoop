@@ -113,9 +113,12 @@ namespace LmpClient.Network
 
             if (ClientConnection.Status > NetPeerStatus.NotRunning)
             {
-                ClientConnection.Shutdown("Disconnected");
+                // Lidgren sends the reason of the last Disconnect/Shutdown call that reaches the wire first; the one
+                // NetworkConnection.Disconnect gave is usually still queued, so repeat it rather than replace it.
+                ClientConnection.Shutdown(NetworkConnection.LastReason ?? "Disconnected");
                 Thread.Sleep(1000);
             }
+            NetworkConnection.LastReason = null;
 
             if (SendThread != null && !SendThread.IsCompleted)
                 SendThread.Wait(1000);

@@ -44,6 +44,7 @@ namespace LmpClient.Systems.Coop
             public int Version;
             public int PartCount = -1;
             public int Active;
+            public ulong Which;
             public bool HasBounds;
             public Bounds Bounds;
             public Vector3 LastCenter;
@@ -139,6 +140,14 @@ namespace LmpClient.Systems.Coop
             }
         }
 
+        /// <summary>Spreads a collider id over 64 bits, so a sum of them tells sets apart.</summary>
+        private static ulong Mix(uint id)
+        {
+            var x = id * 0x9E3779B97F4A7C15UL;
+            x ^= x >> 31;
+            return x * 0xBF58476D1CE4E5B9UL;
+        }
+
         private static bool Yields(Shape remote, Shape local) =>
             remote.Elsewhere && !local.Elsewhere &&
             ContactRule.DrawnYields(remote.Vessel.GetTotalMass(), remote.Vessel.id, local.Vessel.GetTotalMass(), local.Vessel.id);
@@ -171,19 +180,24 @@ namespace LmpClient.Systems.Coop
             }
 
             var active = 0;
+            var which = 0UL;
             var first = true;
             var bounds = new Bounds();
             foreach (var c in shape.Colliders)
             {
                 if (c == null || !c.enabled || !c.gameObject.activeInHierarchy) continue;
                 active++;
+                which += Mix((uint)c.GetInstanceID());
                 if (first) bounds = c.bounds;
                 else bounds.Encapsulate(c.bounds);
                 first = false;
             }
-            if (active != shape.Active)
+            // Which colliders are on, not how many: an EVA kerbal swaps one set of colliders for another of the same
+            // size when it goes off rails, and a collider switched on again has forgotten what it ignored.
+            if (active != shape.Active || which != shape.Which)
             {
                 shape.Active = active;
+                shape.Which = which;
                 shape.Version++;
             }
 
@@ -222,6 +236,9 @@ namespace LmpClient.Systems.Coop
             }
             pair.RemoteVersion = remote.Version;
             pair.LocalVersion = local.Version;
+            if (!isNew)
+                LunaLog.Log($"[Coop] {remote.Vessel.vesselName} still passes through {local.Vessel.vesselName}: set again after their " +
+                            $"colliders changed ({remote.Active} and {local.Active} active)");
             if (isNew)
                 LunaLog.Log($"[Coop] {remote.Vessel.vesselName} (flown in the other game, {remote.Vessel.GetTotalMass():F2} t) passes through " +
                             $"{local.Vessel.vesselName} ({local.Vessel.GetTotalMass():F2} t): their contact is simulated in the other game " +

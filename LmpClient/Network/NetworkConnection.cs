@@ -21,6 +21,13 @@ namespace LmpClient.Network
         /// Disconnects the network system. You should kill threads ONLY from main thread
         /// </summary>
         /// <param name="reason">Reason</param>
+        /// <summary>
+        /// Why this game last ended its connection. The network reset that follows every disconnect shuts the
+        /// client down again; it must send this reason, not a generic one, or the server only ever learns
+        /// "Disconnected" (a player's error, a quit and a kick all looked the same in the server log).
+        /// </summary>
+        public static string LastReason { get; internal set; }
+
         public static void Disconnect(string reason = "unknown")
         {
             lock (DisconnectLock)
@@ -31,6 +38,7 @@ namespace LmpClient.Network
                     MainSystem.NetworkState = ClientState.DisconnectRequested;
 
                     LunaLog.Log($"[LMP]: Disconnected, reason: {reason}");
+                    LastReason = reason;
                     if (!HighLogic.LoadedSceneIsEditor && !HighLogic.LoadedSceneIsFlight)
                     {
                         MainSystem.Singleton.ForceQuit = true;
