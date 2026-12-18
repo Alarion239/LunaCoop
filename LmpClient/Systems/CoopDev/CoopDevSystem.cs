@@ -287,7 +287,23 @@ namespace LmpClient.Systems.CoopDev
                             total++;
                             if (!Physics.GetIgnoreCollision(a, b)) touching++;
                         }
-                        return $"touching {touching} of {total} collider pairs ({va.vesselName} / {vb.vesselName})";
+                        // The gap between the two vessels' boxes of active colliders (0 when they overlap).
+                        Bounds Box(List<Collider> cs)
+                        {
+                            var box = new Bounds(); var first = true;
+                            foreach (var c in cs)
+                            {
+                                if (!c.enabled || !c.gameObject.activeInHierarchy) continue;
+                                if (first) box = c.bounds; else box.Encapsulate(c.bounds);
+                                first = false;
+                            }
+                            return box;
+                        }
+                        var ba = Box(ca); var bb = Box(cb);
+                        float Axis(float aMin, float aMax, float bMin, float bMax) => Mathf.Max(0f, Mathf.Max(aMin - bMax, bMin - aMax));
+                        var gap = new Vector3(Axis(ba.min.x, ba.max.x, bb.min.x, bb.max.x), Axis(ba.min.y, ba.max.y, bb.min.y, bb.max.y),
+                            Axis(ba.min.z, ba.max.z, bb.min.z, bb.max.z)).magnitude;
+                        return $"touching {touching} of {total} collider pairs, gap {gap:F2} m ({va.vesselName} / {vb.vesselName})";
                     }
                 case "experiment":
                     {
