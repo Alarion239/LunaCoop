@@ -132,6 +132,7 @@ namespace LmpClient.Systems.Coop
             while (_incomingCockpit.TryDequeue(out _)) { }
             CoopManeuverSync.Reset();
             CoopOrbitSync.Reset();
+            CoopShape.Reset();
         }
 
         #endregion
@@ -253,6 +254,8 @@ namespace LmpClient.Systems.Coop
                 }
                 r.LastReceiveRealtime = Time.realtimeSinceStartup;
             }
+
+            CoopShape.Drain();
 
             while (_incomingCockpit.TryDequeue(out var c))
             {
@@ -639,6 +642,7 @@ namespace LmpClient.Systems.Coop
                 }
 
                 CoopOrbitSync.SendIfDue(v, now);
+                CoopShape.SendIfDue(v, now);
 
                 if (!_lastMotionSent.TryGetValue(v.id, out var lastSent) || real - lastSent >= MotionInterval)
                 {

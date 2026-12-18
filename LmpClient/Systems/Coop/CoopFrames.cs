@@ -207,10 +207,16 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
-        /// Places every part of a loaded vessel rigidly at the given body-fixed pose and gives the rigidbodies the
-        /// matching world velocities, so the physics step between our updates moves them along the same path.
+        /// Places every part of a loaded vessel at the given body-fixed pose (its root's), bent the way the game that
+        /// flies it has it, and gives the rigidbodies the matching world velocities, so the physics step between our
+        /// updates moves them along the same path.
         /// </summary>
-        public static void Apply(Vessel vessel, CelestialBody body, Snapshot s, bool setRigidbodies)
+        public static void Apply(Vessel vessel, CelestialBody body, Snapshot s, bool setRigidbodies) =>
+            Apply(vessel, body, s, setRigidbodies, CoopShape.For(vessel));
+
+        /// <param name="shape">How the game that flies the vessel has it bent (see <see cref="CoopShape"/>); parts it
+        /// doesn't cover, and every part of a packed vessel, are laid out as built.</param>
+        public static void Apply(Vessel vessel, CelestialBody body, Snapshot s, bool setRigidbodies, CoopShape.Shape shape)
         {
             var worldPos = BodyToWorldPos(body, ToD(s.Pos));
             var worldRot = BodyToWorldRot(body, ToQ(s.Rot));
@@ -235,8 +241,18 @@ namespace LmpClient.Systems.Coop
             {
                 var part = vessel.parts[i];
                 if (part == null) continue;
-                var partRot = worldRot * (rootOrgRotInv * part.orgRot);
-                var offset = worldRot * (rootOrgRotInv * (part.orgPos - rootOrgPos));
+                Quaternion partRot;
+                Vector3 offset;
+                if (!vessel.packed && shape != null && shape.TryGet(part.flightID, out var shapePos, out var shapeRot))
+                {
+                    partRot = worldRot * shapeRot;
+                    offset = worldRot * shapePos;
+                }
+                else
+                {
+                    partRot = worldRot * (rootOrgRotInv * part.orgRot);
+                    offset = worldRot * (rootOrgRotInv * (part.orgPos - rootOrgPos));
+                }
                 var partPos = pos + offset;
                 part.partTransform.rotation = partRot;
                 if (vessel.packed || part.physicalSignificance == Part.PhysicalSignificance.FULL)

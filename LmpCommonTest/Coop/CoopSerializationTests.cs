@@ -70,6 +70,58 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void CoopShapeRoundTrip()
+        {
+            var d = ServerFactory.CreateNewMessageData<VesselCoopShapeMsgData>();
+            d.VesselId = Guid.NewGuid();
+            d.GameTime = 1234.5;
+            d.RootId = 77;
+            d.EnsureCapacity(3);
+            d.Count = 3;
+            for (var i = 0; i < 3; i++)
+            {
+                d.PartIds[i] = (uint)(77 + i);
+                d.Pos[3 * i] = i; d.Pos[3 * i + 1] = -0.019f * i; d.Pos[3 * i + 2] = 2.5f;
+                d.Rot[4 * i] = 0; d.Rot[4 * i + 1] = 0; d.Rot[4 * i + 2] = 0.1f * i; d.Rot[4 * i + 3] = 1;
+            }
+            var back = (VesselCoopShapeMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+            Assert.AreEqual(d.VesselId, back.VesselId);
+            Assert.AreEqual(1234.5, back.GameTime);
+            Assert.AreEqual(77u, back.RootId);
+            Assert.AreEqual(3, back.Count);
+            Assert.AreEqual(79u, back.PartIds[2]);
+            Assert.AreEqual(-0.038f, back.Pos[7]);
+            Assert.AreEqual(0.2f, back.Rot[10]);
+
+            d.Count = 0;
+            var empty = (VesselCoopShapeMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+            Assert.AreEqual(0, empty.Count);
+        }
+
+        [TestMethod]
+        public void CoopShapeOfALargeVesselRoundTrip()
+        {
+            foreach (var n in new[] { 21, 300 })
+            {
+                var d = ServerFactory.CreateNewMessageData<VesselCoopShapeMsgData>();
+                d.VesselId = Guid.NewGuid();
+                d.RootId = 5;
+                d.EnsureCapacity(n);
+                d.Count = n;
+                for (var i = 0; i < n; i++)
+                {
+                    d.PartIds[i] = (uint)(1000 + i);
+                    d.Pos[3 * i + 1] = -0.5f * i;
+                    d.Rot[4 * i + 3] = 1;
+                }
+                var back = (VesselCoopShapeMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+                Assert.AreEqual(n, back.Count);
+                Assert.AreEqual((uint)(1000 + n - 1), back.PartIds[n - 1]);
+                Assert.AreEqual(-0.5f * (n - 1), back.Pos[3 * (n - 1) + 1]);
+            }
+        }
+
+        [TestMethod]
         public void SharedRequestRoundTrip()
         {
             var d = ServerFactory.CreateNewMessageData<WarpSharedRequestMsgData>();

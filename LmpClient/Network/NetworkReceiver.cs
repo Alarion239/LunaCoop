@@ -225,6 +225,9 @@ namespace LmpClient.Network
                         case VesselMessageType.CoopCockpit:
                             CoopReplicaSystem.Singleton.OnNetworkMessage(msg);
                             break;
+                        case VesselMessageType.CoopShape:
+                            CoopShape.OnNetworkMessage(msg);
+                            break;
                         case VesselMessageType.CoopControl:
                             CoopControlSystem.Singleton.OnNetworkMessage(msg);
                             break;

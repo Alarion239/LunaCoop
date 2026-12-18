@@ -44,7 +44,6 @@ namespace LmpClient.Systems.Coop
             public int Version;
             public int PartCount = -1;
             public int Active;
-            public ulong Which;
             public bool HasBounds;
             public Bounds Bounds;
             public Vector3 LastCenter;
@@ -121,6 +120,8 @@ namespace LmpClient.Systems.Coop
             foreach (var key in Gone) Release(key);
             if (!Enabled) return;
 
+            ReportLeaks();
+
             foreach (var remote in Loaded)
             {
                 if (!remote.Elsewhere || !remote.HasBounds) continue;
@@ -132,6 +133,7 @@ namespace LmpClient.Systems.Coop
                     if (known)
                     {
                         if (pair.RemoteVersion != remote.Version || pair.LocalVersion != local.Version) Separate(key, pair, remote, local);
+                        else Restore(pair, remote, local);
                         continue;
                     }
                     if (Yields(remote, local) && Near(remote, local, 1))
@@ -140,12 +142,32 @@ namespace LmpClient.Systems.Coop
             }
         }
 
-        /// <summary>Spreads a collider id over 64 bits, so a sum of them tells sets apart.</summary>
-        private static ulong Mix(uint id)
+        private static readonly HashSet<int> ReportedLeaks = new HashSet<int>();
+
+        /// <summary>
+        /// Diagnostics: a collider of a vessel flown elsewhere that touched a vessel it passes through (KSP's own
+        /// collision record of the local parts), once per collider.
+        /// </summary>
+        private static void ReportLeaks()
         {
-            var x = id * 0x9E3779B97F4A7C15UL;
-            x ^= x >> 31;
-            return x * 0xBF58476D1CE4E5B9UL;
+            foreach (var kv in Separated)
+            {
+                if (!Shapes.TryGetValue(kv.Key.Drawn, out var remote) || !Shapes.TryGetValue(kv.Key.Local, out var local)) continue;
+                foreach (var part in local.Vessel.parts)
+                {
+                    if (part == null || part.currentCollisions == null) continue;
+                    for (var i = 0; i < part.currentCollisions.Count; i++)
+                    {
+                        var c = part.currentCollisions.KeyAt(i);
+                        if (c == null) continue;
+                        var owner = FlightGlobals.GetPartUpwardsCached(c.gameObject);
+                        if (owner == null || owner.vessel != remote.Vessel || !ReportedLeaks.Add(c.GetInstanceID())) continue;
+                        LunaLog.Log($"[Coop] Contacts: {remote.Vessel.vesselName}'s collider {c.name} touched {part.partInfo.title} of " +
+                                    $"{local.Vessel.vesselName} although they pass through each other (known={remote.Colliders.Contains(c)}, " +
+                                    $"packed={remote.Vessel.packed})");
+                    }
+                }
+            }
         }
 
         private static bool Yields(Shape remote, Shape local) =>
@@ -180,26 +202,17 @@ namespace LmpClient.Systems.Coop
             }
 
             var active = 0;
-            var which = 0UL;
             var first = true;
             var bounds = new Bounds();
             foreach (var c in shape.Colliders)
             {
                 if (c == null || !c.enabled || !c.gameObject.activeInHierarchy) continue;
                 active++;
-                which += Mix((uint)c.GetInstanceID());
                 if (first) bounds = c.bounds;
                 else bounds.Encapsulate(c.bounds);
                 first = false;
             }
-            // Which colliders are on, not how many: an EVA kerbal swaps one set of colliders for another of the same
-            // size when it goes off rails, and a collider switched on again has forgotten what it ignored.
-            if (active != shape.Active || which != shape.Which)
-            {
-                shape.Active = active;
-                shape.Which = which;
-                shape.Version++;
-            }
+            shape.Active = active;
 
             var moved = shape.HasBounds && !first ? (bounds.center - shape.LastCenter).magnitude : 0f;
             var speed = v.packed || v.rootPart == null || v.rootPart.rb == null ? 0f : v.rootPart.rb.velocity.magnitude * dt;
@@ -243,6 +256,46 @@ namespace LmpClient.Systems.Coop
                 LunaLog.Log($"[Coop] {remote.Vessel.vesselName} (flown in the other game, {remote.Vessel.GetTotalMass():F2} t) passes through " +
                             $"{local.Vessel.vesselName} ({local.Vessel.GetTotalMass():F2} t): their contact is simulated in the other game " +
                             $"({pair.Ledger.Count} collider pairs)");
+        }
+
+        /// <summary>
+        /// Sets again the ignores Unity dropped. A collider switched off loses every collision it ignored, and KSP
+        /// switches an EVA kerbal's colliders off and on as it changes state (on rails, on the ladder, letting go),
+        /// sometimes within one step: the kerbal's helmet then hit the ship it was passing through. A collider loses
+        /// all its ignores at once, so asking each collider about one partner on the other side finds every loss.
+        /// </summary>
+        private static void Restore(Pair pair, Shape remote, Shape local)
+        {
+            var probeLocal = FirstActive(local.Colliders);
+            var probeRemote = FirstActive(remote.Colliders);
+            if (probeLocal == null || probeRemote == null) return;
+            var restored = 0;
+            foreach (var c in remote.Colliders)
+            {
+                if (!IsActive(c) || Physics.GetIgnoreCollision(c, probeLocal)) continue;
+                foreach (var l in local.Colliders)
+                    if (l != null) { Physics.IgnoreCollision(c, l, true); pair.Ledger.Add(c, l); }
+                restored++;
+            }
+            foreach (var l in local.Colliders)
+            {
+                if (!IsActive(l) || Physics.GetIgnoreCollision(probeRemote, l)) continue;
+                foreach (var c in remote.Colliders)
+                    if (c != null) { Physics.IgnoreCollision(c, l, true); pair.Ledger.Add(c, l); }
+                restored++;
+            }
+            if (restored > 0)
+                LunaLog.Log($"[Coop] {remote.Vessel.vesselName} still passes through {local.Vessel.vesselName}: set again for {restored} " +
+                            "collider(s) switched off and on since (Unity forgets what a switched-off collider ignored)");
+        }
+
+        private static bool IsActive(Collider c) => c != null && c.enabled && c.gameObject.activeInHierarchy;
+
+        private static Collider FirstActive(List<Collider> colliders)
+        {
+            foreach (var c in colliders)
+                if (IsActive(c)) return c;
+            return null;
         }
 
         private static void Release(Key key)

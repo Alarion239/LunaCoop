@@ -91,6 +91,7 @@ namespace Server.Message
                 case VesselMessageType.CoopControl:
                 case VesselMessageType.CoopManeuvers:
                 case VesselMessageType.CoopOrbit:
+                case VesselMessageType.CoopShape:
                     //LunaCoop: live streams and control handover are only relayed, never stored
                     MessageQueuer.RelayMessage<VesselSrvMsg>(client, messageData);
                     break;

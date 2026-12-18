@@ -596,6 +596,7 @@
     <Compile Include="Systems\Coop\CoopReplicaContacts.cs" />
     <Compile Include="Systems\Coop\CoopPartActions.cs" />
     <Compile Include="Systems\Coop\CoopOrbitSync.cs" />
+    <Compile Include="Systems\Coop\CoopShape.cs" />
     <Compile Include="Systems\Coop\CoopSaveSystem.cs" />
     <Compile Include="Systems\Coop\CoopEditorSystem.cs" />
     <Compile Include="Systems\Coop\CoopEditorParts.cs" />

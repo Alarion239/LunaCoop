@@ -35,7 +35,7 @@ namespace LmpClient.Systems.CoopDev
             SetupRoutine(new RoutineDefinition(0, RoutineExecution.LateUpdate, Coop.CoopSessionLog.SessionTrack));
         }
 
-        internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva,apA,peA,asleep,kinematic";
+        internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva,apA,peA,asleep,kinematic,otherContacts";
 
         /// <summary>One track.csv row: the body-fixed pose of a loaded vessel (see <see cref="TrackHeader"/>).</summary>
         internal static string TrackRow(Vessel v, double ut)
@@ -49,10 +49,28 @@ namespace LmpClient.Systems.CoopDev
                 Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? "1" : "0", v.packed ? "1" : "0",
                 Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut), AppliedGap(v, p), EvaState(v),
                 v.orbit != null ? v.orbit.ApA.ToString("F1", inv) : "", v.orbit != null ? v.orbit.PeA.ToString("F1", inv) : "",
-                Bodies(v, true).ToString(inv), Bodies(v, false).ToString(inv));
+                Bodies(v, true).ToString(inv), Bodies(v, false).ToString(inv), OtherContacts(v).ToString(inv));
         }
 
         /// <summary>How many of the vessel's part rigidbodies are asleep (or kinematic).</summary>
+        /// <summary>How many colliders of other vessels the vessel's parts are touching (KSP's own collision record).</summary>
+        private static int OtherContacts(Vessel v)
+        {
+            var n = 0;
+            foreach (var part in v.parts)
+            {
+                if (part == null || part.currentCollisions == null) continue;
+                for (var i = 0; i < part.currentCollisions.Count; i++)
+                {
+                    var c = part.currentCollisions.KeyAt(i);
+                    if (c == null) continue;
+                    var other = FlightGlobals.GetPartUpwardsCached(c.gameObject);
+                    if (other != null && other.vessel != v) n++;
+                }
+            }
+            return n;
+        }
+
         private static int Bodies(Vessel v, bool asleep)
         {
             var n = 0;
