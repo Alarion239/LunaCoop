@@ -39,10 +39,13 @@ namespace LmpClient.Systems.Coop
             return c;
         }
 
-        /// <summary>Reads the cockpit of a vessel we simulate.</summary>
-        public static CoopCockpit Capture(Vessel v, double ut)
+        /// <summary>
+        /// Reads the cockpit of a vessel: its controls from <paramref name="input"/> when given (the player's own input,
+        /// before the autopilot), else as the vessel last applied them (after the autopilot).
+        /// </summary>
+        public static CoopCockpit Capture(Vessel v, double ut, FlightCtrlState input = null)
         {
-            var s = v.ctrlState;
+            var s = input ?? v.ctrlState;
             var c = new CoopCockpit
             {
                 VesselId = v.id,

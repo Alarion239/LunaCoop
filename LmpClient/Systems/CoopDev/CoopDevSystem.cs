@@ -833,7 +833,12 @@ namespace LmpClient.Systems.CoopDev
         {
             foreach (var left in Coop.CoopLaunchSite.VesselsAt(site))
             {
-                if (!string.IsNullOrEmpty(left.Owner)) continue;
+                // Locks of our own are left over too: launching, this player is at the Space Center or in the editor.
+                if (!string.IsNullOrEmpty(left.Owner) && left.Owner != SettingsSys.SettingsSystem.CurrentSettings.PlayerName)
+                {
+                    Log($"launch: {left.Name} stays on the site, {left.Owner} has it");
+                    continue;
+                }
                 Log($"launch: recovering leftover {left.Name}");
                 var leftover = FlightGlobals.FindVessel(left.Id);
                 var crew = leftover != null ? (leftover.loaded ? leftover.GetVesselCrew() : leftover.protoVessel.GetVesselCrew()) : new List<ProtoCrewMember>();

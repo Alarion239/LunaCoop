@@ -96,6 +96,9 @@ namespace LmpClient.Systems.Coop
             public bool HandingOver;
             public FlightInputCallback FlyByWire;
             public Vessel FlyByWireVessel;
+            /// <summary>Feeds the pilot's controls into a vessel this game simulates for them (see <see cref="CoopHold"/>).</summary>
+            public FlightInputCallback PilotInput;
+            public Vessel PilotInputVessel;
         }
 
         private readonly ConcurrentQueue<IncomingMotion> _incomingMotion = new ConcurrentQueue<IncomingMotion>();
@@ -131,8 +134,14 @@ namespace LmpClient.Systems.Coop
             TimingManager.FixedUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, FixedDrive);
             TimingManager.LateUpdateRemove(TimingManager.TimingStage.ObscenelyEarly, LateDrive);
             TimingManager.LateUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, SendStreams);
-            foreach (var r in Replicas.Values) StopDriving(r);
+            foreach (var r in Replicas.Values)
+            {
+                StopDriving(r);
+                StopPilotInput(r);
+            }
             CoopReplicaContacts.ReleaseAll();
+            CoopHold.Reset();
+            SetSimulatedElsewhereLock(null);
             Replicas.Clear();
             _lastMotionSent.Clear();
             _lastMotionUt.Clear();
@@ -148,6 +157,9 @@ namespace LmpClient.Systems.Coop
         #endregion
 
         #region Public queries
+
+        /// <summary>This game draws the vessel from the co-op stream right now (as decided last; no re-check).</summary>
+        public bool Draws(Guid vesselId) => Enabled && Replicas.TryGetValue(vesselId, out var r) && r.Driving;
 
         /// <summary>True when this game is drawing the vessel from the co-op stream (LMP must not move it).</summary>
         public bool IsDriving(Guid vesselId)
@@ -292,14 +304,17 @@ namespace LmpClient.Systems.Coop
             {
                 r.Delay.Update(Time.unscaledDeltaTime);
                 UpdateDrivingState(r);
-                if (r.Driving) ApplyCockpit(r);
+                if (r.Driving && !LockSystem.LockQuery.ControlLockBelongsToPlayer(r.VesselId, Me)) ApplyCockpit(r, r.FlyByWireVessel, false);
+                UpdatePilotInput(r);
                 if (Time.realtimeSinceStartup - r.LastReceiveRealtime > 30) _toRemove.Add(r.VesselId);
             }
             foreach (var id in _toRemove)
             {
                 StopDriving(Replicas[id]);
+                StopPilotInput(Replicas[id]);
                 Replicas.Remove(id);
             }
+            UpdateSimulatedElsewhereLock();
         }
 
         private Replica GetOrCreate(Guid id)
@@ -319,16 +334,20 @@ namespace LmpClient.Systems.Coop
             {
                 r.Driving = true;
                 r.FlyByWireVessel = vessel;
-                r.FlyByWire = st => { if (r.Driving && r.Cockpit != null) r.Cockpit.ApplyTo(st); };
+                // The pilot's controls as they were in the pilot's game; not when the pilot is this player (the other
+                // game simulates our vessel while their vessel touches it), whose own controls drive it here.
+                r.FlyByWire = st => { if (r.Driving && r.Cockpit != null && !LockSystem.LockQuery.ControlLockBelongsToPlayer(r.VesselId, Me)) r.Cockpit.ApplyTo(st); };
                 vessel.OnFlyByWire += r.FlyByWire;
                 r.HasShown = false;
                 BeginBlend(r, vessel);
                 LunaLog.Log($"[Coop] Now drawing {vessel.vesselName} from the co-op stream");
+                RecheckImmortal(vessel);
             }
             else if (!should && r.Driving)
             {
                 var drawn = r.FlyByWireVessel;
                 StopDriving(r);
+                RecheckImmortal(drawn);
                 // The controls came to this game (the Take control button, or LMP passing them on when the pilot left
                 // the ship): fly on from exactly where the replay had the vessel, whichever way the lock arrived.
                 if (drawn != null && drawn.loaded && !drawn.packed && LockSystem.LockQuery.UpdateLockBelongsToPlayer(r.VesselId, Me))
@@ -353,6 +372,77 @@ namespace LmpClient.Systems.Coop
                 if (vessel != null && vessel.loaded) VesselImmortalSystem.Singleton.SetImmortalStateBasedOnLock(vessel);
             }
             r.HandingOver = handing;
+        }
+
+        /// <summary>Whether this game draws the vessel decides whether it is immortal here (VesselImmortalSystem): ask again.</summary>
+        private static void RecheckImmortal(Vessel v)
+        {
+            if (v != null && v.loaded && VesselImmortalSystem.Singleton.Enabled) VesselImmortalSystem.Singleton.SetImmortalStateBasedOnLock(v);
+        }
+
+        /// <summary>
+        /// A vessel this game simulates while another player flies it (<see cref="CoopHold"/>): their controls, as they
+        /// set them in their game, go in before the autopilot, exactly where KSP puts a player's own input. So this
+        /// game's SAS, which sees the vessel as it really moves here, acts on them; the pilot's own SAS output, worked
+        /// out on the drawn copy a network delay behind, is never applied.
+        /// </summary>
+        private static void UpdatePilotInput(Replica r)
+        {
+            Vessel v = null;
+            var feed = r.Cockpit != null && CoopHold.SimulatesForPilot(r.VesselId) && (v = FlightGlobals.FindVessel(r.VesselId)) != null && v.loaded;
+            if (feed && ReferenceEquals(r.PilotInputVessel, v))
+            {
+                ApplyCockpit(r, v, true);
+                return;
+            }
+            StopPilotInput(r);
+            if (!feed) return;
+            r.PilotInputVessel = v;
+            r.PilotInput = st => { if (r.Cockpit != null && CoopHold.SimulatesForPilot(r.VesselId)) r.Cockpit.ApplyTo(st); };
+            v.OnPreAutopilotUpdate += r.PilotInput;
+            ApplyCockpit(r, v, true);
+            LunaLog.Log($"[Coop] Feeding {LockSystem.LockQuery.GetControlLockOwner(r.VesselId)}'s controls into {v.vesselName}, simulated here");
+        }
+
+        private static void StopPilotInput(Replica r)
+        {
+            if (r.PilotInputVessel == null && r.PilotInput == null) return;
+            if (r.PilotInputVessel != null && r.PilotInput != null) r.PilotInputVessel.OnPreAutopilotUpdate -= r.PilotInput;
+            LunaLog.Log($"[Coop] No longer feeding the pilot's controls into {r.PilotInputVessel?.vesselName ?? r.VesselId.ToString()}");
+            r.PilotInputVessel = null;
+            r.PilotInput = null;
+        }
+
+        private const string SimulatedElsewhereLock = "LunaCoopSimulatedElsewhere";
+        private static Guid _simulatedElsewhereLocked = Guid.Empty;
+
+        /// <summary>
+        /// Our vessel is simulated in the other game while their vessel touches it. Throttle, steering, SAS, RCS, gear,
+        /// lights and brakes reach it there; staging and the numbered action groups would act on this game's drawn copy
+        /// alone, so they wait until the other game lets go.
+        /// </summary>
+        private static void UpdateSimulatedElsewhereLock()
+        {
+            var v = FlightGlobals.ActiveVessel;
+            SetSimulatedElsewhereLock(CoopActive && HighLogic.LoadedSceneIsFlight && v != null && CoopHold.PilotedHereSimulatedElsewhere(v.id) ? v : null);
+        }
+
+        private static void SetSimulatedElsewhereLock(Vessel v)
+        {
+            var id = v != null ? v.id : Guid.Empty;
+            if (id == _simulatedElsewhereLocked) return;
+            if (_simulatedElsewhereLocked != Guid.Empty)
+            {
+                InputLockManager.RemoveControlLock(SimulatedElsewhereLock);
+                LunaLog.Log("[Coop] Our vessel is simulated in this game again: staging and action groups are back");
+            }
+            _simulatedElsewhereLocked = id;
+            if (v == null) return;
+            InputLockManager.SetControlLock(ControlTypes.STAGING | ControlTypes.GROUP_STAGE | ControlTypes.GROUP_ABORT | ControlTypes.CUSTOM_ACTION_GROUPS, SimulatedElsewhereLock);
+            var holder = LockSystem.LockQuery.GetUpdateLockOwner(v.id);
+            LunaScreenMsg.PostScreenMessage($"{holder} is next to {v.vesselName}: their game simulates it until they move away. You still fly it; staging waits until then.",
+                5f, ScreenMessageStyle.UPPER_CENTER);
+            LunaLog.Log($"[Coop] {v.vesselName} is simulated in {holder}'s game while their vessel touches it: our controls go there; staging and action groups wait");
         }
 
         private static void StopDriving(Replica r)
@@ -480,6 +570,8 @@ namespace LmpClient.Systems.Coop
             if (!Enabled || !HighLogic.LoadedSceneIsFlight) return;
             try { CoopReplicaContacts.Tick(); }
             catch (Exception e) { LunaLog.LogError($"[Coop] Error separating replica kerbals: {e}"); }
+            try { CoopHold.Tick(); }
+            catch (Exception e) { LunaLog.LogError($"[Coop] Error deciding which game simulates touching vessels: {e}"); }
         }
 
         private void LateDrive() => Drive(false);
@@ -631,10 +723,13 @@ namespace LmpClient.Systems.Coop
             r.BlendStartRealtime = Time.realtimeSinceStartup;
         }
 
-        private static void ApplyCockpit(Replica r)
+        /// <summary>
+        /// The pilot's switches on a vessel this game draws (so it shows what the pilot set) or, with
+        /// <paramref name="forPilot"/>, simulates for them (where they act: gear, lights and brakes too).
+        /// </summary>
+        private static void ApplyCockpit(Replica r, Vessel v, bool forPilot)
         {
             var c = r.Cockpit;
-            var v = r.FlyByWireVessel;
             if (c == null || v == null) return;
 
             if (v.ActionGroups[KSPActionGroup.SAS] != c.Sas) v.ActionGroups.SetGroup(KSPActionGroup.SAS, c.Sas);
@@ -660,6 +755,13 @@ namespace LmpClient.Systems.Coop
                     if (ignited && !e.EngineIgnited) e.Activate();
                     else if (!ignited && e.EngineIgnited) e.Shutdown();
                 }
+            }
+
+            if (forPilot)
+            {
+                if (v.ActionGroups[KSPActionGroup.Gear] != c.Gear) v.ActionGroups.SetGroup(KSPActionGroup.Gear, c.Gear);
+                if (v.ActionGroups[KSPActionGroup.Light] != c.Lights) v.ActionGroups.SetGroup(KSPActionGroup.Light, c.Lights);
+                if (v.ActionGroups[KSPActionGroup.Brakes] != c.Brakes) v.ActionGroups.SetGroup(KSPActionGroup.Brakes, c.Brakes);
             }
 
             if (v == FlightGlobals.ActiveVessel && VesselCommon.IsSpectating)
@@ -694,7 +796,19 @@ namespace LmpClient.Systems.Coop
             {
                 var v = FlightGlobals.VesselsLoaded[i];
                 if (v == null || v.mainBody == null || v.rootPart == null) continue;
-                if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me)) continue;
+                if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me))
+                {
+                    // We fly it and the other game simulates it (their vessel touches it): our controls go there.
+                    // The player's own input, before this game's SAS acted on the drawn copy (see UpdatePilotInput).
+                    if (v == FlightGlobals.ActiveVessel && !v.packed && CoopHold.PilotedHereSimulatedElsewhere(v.id) && CockpitDue(v.id, real))
+                    {
+                        var input = CoopCockpit.Capture(v, now, FlightInputHandler.state);
+                        // Ours too: the drawn copy is predicted as coasting or not from the pilot's cockpit (this one).
+                        GetOrCreate(v.id).Cockpit = input;
+                        SendCockpitIfDue(v, input, real);
+                    }
+                    continue;
+                }
                 if (IsDriving(v.id) || TakingOver(v.id)) continue;
                 if (v.packed)
                 {
@@ -716,21 +830,23 @@ namespace LmpClient.Systems.Coop
                     }
                 }
 
-                _lastCockpitSent.TryGetValue(v.id, out var lastCockpit);
-                if (real - lastCockpit >= CockpitMinInterval)
-                {
-                    var cockpit = CoopCockpit.Capture(v, now);
-                    _lastCockpit.TryGetValue(v.id, out var prev);
-                    if (real - lastCockpit >= CockpitKeepAlive || cockpit.DiffersNoticeably(prev))
-                    {
-                        var data = MessageFactory.CreateNewMessageData<VesselCoopCockpitMsgData>();
-                        cockpit.Fill(data);
-                        NetworkSender.QueueOutgoingMessage(MessageFactory.CreateNew<VesselCliMsg>(data));
-                        _lastCockpit[v.id] = cockpit;
-                        _lastCockpitSent[v.id] = real;
-                    }
-                }
+                // A vessel simulated here for another player who flies it: the cockpit is theirs, they send it.
+                if (!CoopHold.SimulatesForPilot(v.id) && CockpitDue(v.id, real)) SendCockpitIfDue(v, CoopCockpit.Capture(v, now), real);
             }
+        }
+
+        private bool CockpitDue(Guid id, float real) => !_lastCockpitSent.TryGetValue(id, out var last) || real - last >= CockpitMinInterval;
+
+        private void SendCockpitIfDue(Vessel v, CoopCockpit cockpit, float real)
+        {
+            _lastCockpitSent.TryGetValue(v.id, out var lastCockpit);
+            _lastCockpit.TryGetValue(v.id, out var prev);
+            if (real - lastCockpit < CockpitKeepAlive && !cockpit.DiffersNoticeably(prev)) return;
+            var data = MessageFactory.CreateNewMessageData<VesselCoopCockpitMsgData>();
+            cockpit.Fill(data);
+            NetworkSender.QueueOutgoingMessage(MessageFactory.CreateNew<VesselCliMsg>(data));
+            _lastCockpit[v.id] = cockpit;
+            _lastCockpitSent[v.id] = real;
         }
 
         private void SendMotion(Vessel v, double ut)

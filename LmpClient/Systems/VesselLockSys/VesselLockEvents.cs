@@ -113,7 +113,10 @@ namespace LmpClient.Systems.VesselLockSys
                             }
                             VesselLockSystem.Singleton.StopSpectating();
                         }
-                        LockSystem.Singleton.AcquireUpdateLock(lockDefinition.VesselId, true);
+                        //LunaCoop: take the update lock at once (it is forced anyway): until the server echoed it back this
+                        //player had the controls of a vessel another game simulated, which co-op uses for one game
+                        //simulating both of two touching vessels (CoopHold)
+                        LockSystem.Singleton.AcquireUpdateLock(lockDefinition.VesselId, true, true);
                         LockSystem.Singleton.AcquireUnloadedUpdateLock(lockDefinition.VesselId, true);
                         LockSystem.Singleton.AcquireKerbalLock(lockDefinition.VesselId, true);
 

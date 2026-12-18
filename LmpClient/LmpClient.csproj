@@ -594,6 +594,7 @@
     <Compile Include="Systems\Coop\CoopSessionLog.cs" />
     <Compile Include="Systems\Coop\CoopManeuverSync.cs" />
     <Compile Include="Systems\Coop\CoopInPlaceUpdate.cs" />
+    <Compile Include="Systems\Coop\CoopHold.cs" />
     <Compile Include="Systems\Coop\CoopReplicaContacts.cs" />
     <Compile Include="Systems\Coop\CoopPartActions.cs" />
     <Compile Include="Systems\Coop\CoopOrbitSync.cs" />

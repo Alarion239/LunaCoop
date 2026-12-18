@@ -80,7 +80,11 @@ namespace LmpClient.Systems.VesselImmortalSys
             // vessel's FlightIntegrator, which is what applies gravity to its parts: done at that moment, a ship standing
             // on the pad lost its weight, the pad pushed it up and it bounced as the other game took over.
             // CoopReplicaSystem asks again when the hand-over ends (SettleHandover).
-            var isOurs = LockSystem.LockQuery.ControlLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName) ||
+            // A vessel we fly is simulated here unless the other game holds it while their vessel touches it
+            // (CoopHold); then this game only draws it from their stream, like any vessel flown elsewhere, and
+            // CoopReplicaSystem asks again whenever it starts or stops drawing one.
+            var isOurs = (LockSystem.LockQuery.ControlLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName) &&
+                          !Coop.CoopReplicaSystem.Singleton.Draws(vessel.id)) ||
                          LockSystem.LockQuery.UpdateLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName) ||
                          !LockSystem.LockQuery.UpdateLockExists(vessel.id) ||
                          Coop.CoopReplicaSystem.Singleton.InHandover(vessel.id);

@@ -183,6 +183,19 @@ namespace LmpClient.Systems.Coop
             return box.Intersects(b.Bounds);
         }
 
+        /// <summary>
+        /// The two loaded vessels' collider boxes, as measured in this physics step's <see cref="Tick"/>, come within
+        /// <paramref name="margin"/> metres of each other.
+        /// </summary>
+        public static bool Within(Vessel a, Vessel b, float margin)
+        {
+            if (a == null || b == null || !Shapes.TryGetValue(a.id, out var sa) || !Shapes.TryGetValue(b.id, out var sb)) return false;
+            if (!sa.HasBounds || !sb.HasBounds || !ReferenceEquals(sa.Vessel, a) || !ReferenceEquals(sb.Vessel, b)) return false;
+            var box = sa.Bounds;
+            box.Expand(2 * margin);
+            return box.Intersects(sb.Bounds);
+        }
+
         /// <summary>The vessel's colliders (rebuilt when its parts change), their box, and its reach in one step.</summary>
         private static void Measure(Shape shape, float dt)
         {

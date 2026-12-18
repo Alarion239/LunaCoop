@@ -191,6 +191,13 @@ namespace LmpClient.Systems.Coop
             });
         }
 
+        /// <summary>
+        /// This game held the other player's vessel while its own vessel touched it (<see cref="CoopHold"/>) and has
+        /// let go: ask the pilot's game to simulate it again. Until it does, this game carries on simulating it.
+        /// </summary>
+        public void SendReturn(Vessel v, string pilot) =>
+            Send(new ControlMsg { VesselId = v.id, Kind = CoopControlKind.Return, From = Me, To = pilot });
+
         #endregion
 
         #region Unity thread
@@ -221,6 +228,15 @@ namespace LmpClient.Systems.Coop
                         _pending.Handover = c;
                         RequestLock(_pending);
                         break;
+                    case CoopControlKind.Return:
+                        // The other game simulated the vessel we fly while their vessel touched it, and has let go.
+                        // Taking its simulation back is what LMP does when a pilot takes a vessel: it continues from
+                        // where this game was drawing it (CoopReplicaSystem), and the other game draws it from ours.
+                        if (c.To != Me || v == null || !IAmPilot(v) || LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, Me)) break;
+                        VesselCommon.RemoveVesselFromSystems(v.id);
+                        LockSystem.Singleton.AcquireUpdateLock(v.id, true, true);
+                        LunaLog.Log($"[Coop] {c.From} let go of {v.vesselName}: simulating it here again");
+                        break;
                 }
             }
 
@@ -248,7 +264,17 @@ namespace LmpClient.Systems.Coop
         {
             if (p.LockRequested) return;
             p.LockRequested = true;
+            // Both at once: flying a vessel means simulating it (LMP takes the update lock too, but only once the
+            // server has confirmed the control lock, and holds it a round trip later still). Until then this game
+            // had the controls of a vessel the other game simulated, which is a different state (CoopHold: the
+            // other game holds it while its vessel touches it) and was shown as one.
             LockSystem.Singleton.AcquireControlLock(p.VesselId, true, true);
+            LockSystem.Singleton.AcquireUpdateLock(p.VesselId, true, true);
+            // And at once, as LMP does when the server confirms the controls: what its sync had queued for the vessel
+            // from the previous pilot (positions, flight states, part changes) is not to be replayed on it any more.
+            // This game simulates it from the next physics step; left until the confirmation, LMP put the vessel back
+            // on the previous pilot's last reported position in the meantime.
+            VesselCommon.RemoveVesselFromSystems(p.VesselId);
         }
 
         /// <summary>Once the controls are ours, continue the flight from the pilot's handover state.</summary>
@@ -307,6 +333,7 @@ namespace LmpClient.Systems.Coop
             var v = FlightGlobals.ActiveVessel;
             if (v == null || v.id != _settleVesselId || !v.loaded || v.packed || v.isEVA ||
                 !LockSystem.LockQuery.ControlLockBelongsToPlayer(v.id, Me) ||
+                !LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, Me) ||
                 v.ctrlState.mainThrottle > 0.001f ||
                 Math.Abs(v.ctrlState.X) + Math.Abs(v.ctrlState.Y) + Math.Abs(v.ctrlState.Z) > 0.001f)
             {
