@@ -33,6 +33,43 @@ namespace LmpCommonTest.Coop
         }
 
         [TestMethod]
+        public void CoopOrbitRoundTrip()
+        {
+            var d = ServerFactory.CreateNewMessageData<VesselCoopOrbitMsgData>();
+            d.VesselId = Guid.NewGuid();
+            d.GameTime = 2230569.56;
+            d.BodyIndex = 1;
+            d.Inclination = 5.7; d.Eccentricity = 0.9765; d.SemiMajorAxis = 25123456.789;
+            d.Lan = 123.4; d.ArgumentOfPeriapsis = 56.7; d.MeanAnomalyAtEpoch = 0.12345; d.Epoch = 2230569.5;
+            var back = (VesselCoopOrbitMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+            Assert.AreEqual(d.VesselId, back.VesselId);
+            Assert.AreEqual(1, back.BodyIndex);
+            Assert.AreEqual(0.9765, back.Eccentricity);
+            Assert.AreEqual(25123456.789, back.SemiMajorAxis);
+            Assert.AreEqual(0.12345, back.MeanAnomalyAtEpoch);
+            Assert.AreEqual(2230569.5, back.Epoch);
+        }
+
+        [TestMethod]
+        public void CoopManeuversRoundTrip()
+        {
+            var d = ServerFactory.CreateNewMessageData<VesselCoopManeuversMsgData>();
+            d.VesselId = Guid.NewGuid();
+            d.EnsureCapacity(6);
+            d.Count = 6;
+            for (var i = 0; i < 6; i++) { d.Ut[i] = 100 + i; d.DvX[i] = i; d.DvY[i] = -i; d.DvZ[i] = 0.5 * i; }
+            var back = (VesselCoopManeuversMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+            Assert.AreEqual(6, back.Count);
+            Assert.AreEqual(105, back.Ut[5]);
+            Assert.AreEqual(-5, back.DvY[5]);
+            Assert.AreEqual(2.5, back.DvZ[5]);
+
+            d.Count = 0;
+            var empty = (VesselCoopManeuversMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+            Assert.AreEqual(0, empty.Count);
+        }
+
+        [TestMethod]
         public void SharedRequestRoundTrip()
         {
             var d = ServerFactory.CreateNewMessageData<WarpSharedRequestMsgData>();

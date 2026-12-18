@@ -23,5 +23,6 @@ namespace LmpCommon.Message.Types
         CoopSave = 18,
         CoopEditor = 19,
         CoopManeuvers = 20,
+        CoopOrbit = 21,
     }
 }

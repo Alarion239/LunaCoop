@@ -116,6 +116,7 @@ namespace LmpClient.Systems.Coop
             while (_incomingMotion.TryDequeue(out _)) { }
             while (_incomingCockpit.TryDequeue(out _)) { }
             CoopManeuverSync.Reset();
+            CoopOrbitSync.Reset();
         }
 
         #endregion
@@ -338,10 +339,18 @@ namespace LmpClient.Systems.Coop
                 r.LastKind = kind;
                 try
                 {
+                    var body = FlightGlobals.Bodies[r.BodyIndex];
+                    // Coasting with the motion stream paused (a network hiccup) or on rails: follow the pilot's own
+                    // orbit instead of holding still and then jumping ahead.
+                    var coasting = r.Cockpit == null || r.Cockpit.MainThrottle < 0.001f;
+                    if (coasting && (kind == SampleKind.Held || vessel.packed) &&
+                        CoopOrbitSync.TryOrbitPose(vessel, body, Planetarium.GetUniversalTime(), pose, out var onOrbit))
+                    {
+                        pose = onOrbit;
+                    }
                     var streamed = pose;
                     Smooth(r, ref pose);
                     ApplyBlend(r, ref pose);
-                    var body = FlightGlobals.Bodies[r.BodyIndex];
                     var stale = CoopFrames.NormalizeLayout(vessel);
                     if (stale > 0)
                         LunaLog.Log($"[Coop] Re-based the part layout of {vessel.vesselName} on its root (root was {stale:F2} m off, packed={vessel.packed})");
@@ -370,7 +379,8 @@ namespace LmpClient.Systems.Coop
                     if (physics) r.LastPhysicsDriveRealtime = Time.realtimeSinceStartup;
                     // The orbit KSP derives from the replayed rigidbodies shakes (eased position, set velocity, gravity
                     // added by the step): take it straight from the pilot's own position and velocity instead.
-                    CoopFrames.SetOrbitFromStream(vessel, body, streamed);
+                    if (!CoopOrbitSync.ApplyToVessel(vessel, body))
+                        CoopFrames.SetOrbitFromStream(vessel, body, streamed);
                 }
                 catch (Exception e)
                 {
@@ -501,9 +511,17 @@ namespace LmpClient.Systems.Coop
             for (var i = 0; i < FlightGlobals.VesselsLoaded.Count; i++)
             {
                 var v = FlightGlobals.VesselsLoaded[i];
-                if (v == null || v.packed || v.mainBody == null || v.rootPart == null) continue;
+                if (v == null || v.mainBody == null || v.rootPart == null) continue;
                 if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me)) continue;
                 if (IsDriving(v.id)) continue;
+                if (v.packed)
+                {
+                    // On rails: no motion to stream, but the orbit is all the other game needs.
+                    CoopOrbitSync.SendIfDue(v, now);
+                    continue;
+                }
+
+                CoopOrbitSync.SendIfDue(v, now);
 
                 if (!_lastMotionSent.TryGetValue(v.id, out var lastSent) || real - lastSent >= MotionInterval)
                 {

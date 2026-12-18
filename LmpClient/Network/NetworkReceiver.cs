@@ -234,6 +234,9 @@ namespace LmpClient.Network
                         case VesselMessageType.CoopManeuvers:
                             CoopManeuverSync.OnNetworkMessage(msg);
                             break;
+                        case VesselMessageType.CoopOrbit:
+                            CoopOrbitSync.OnNetworkMessage(msg);
+                            break;
                         case VesselMessageType.CoopEditor:
                             CoopEditorSystem.Singleton.OnNetworkMessage(msg);
                             break;

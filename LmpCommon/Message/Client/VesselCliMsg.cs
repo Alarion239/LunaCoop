@@ -40,6 +40,7 @@ namespace LmpCommon.Message.Client
             [(ushort)VesselMessageType.CoopSave] = typeof(VesselCoopSaveMsgData),
             [(ushort)VesselMessageType.CoopEditor] = typeof(VesselCoopEditorMsgData),
             [(ushort)VesselMessageType.CoopManeuvers] = typeof(VesselCoopManeuversMsgData),
+            [(ushort)VesselMessageType.CoopOrbit] = typeof(VesselCoopOrbitMsgData),
         };
 
         public override ClientMessageType MessageType => ClientMessageType.Vessel;
@@ -54,6 +55,7 @@ namespace LmpCommon.Message.Client
         private bool IsCoopStream()
         {
             return Data.SubType == (ushort)VesselMessageType.CoopMotion || Data.SubType == (ushort)VesselMessageType.CoopCockpit
+                   || Data.SubType == (ushort)VesselMessageType.CoopOrbit
                    || Data is VesselCoopEditorMsgData e && e.IsPose;
         }
 
