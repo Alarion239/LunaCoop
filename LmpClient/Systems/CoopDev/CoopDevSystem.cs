@@ -35,7 +35,7 @@ namespace LmpClient.Systems.CoopDev
             SetupRoutine(new RoutineDefinition(0, RoutineExecution.LateUpdate, Coop.CoopSessionLog.SessionTrack));
         }
 
-        internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva";
+        internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva,apA,peA";
 
         /// <summary>One track.csv row: the body-fixed pose of a loaded vessel (see <see cref="TrackHeader"/>).</summary>
         internal static string TrackRow(Vessel v, double ut)
@@ -47,7 +47,8 @@ namespace LmpClient.Systems.CoopDev
                 p.x.ToString("F4", inv), p.y.ToString("F4", inv), p.z.ToString("F4", inv),
                 r.x.ToString("F6", inv), r.y.ToString("F6", inv), r.z.ToString("F6", inv), r.w.ToString("F6", inv),
                 Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? "1" : "0", v.packed ? "1" : "0",
-                Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut), AppliedGap(v, p), EvaState(v));
+                Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut), AppliedGap(v, p), EvaState(v),
+                v.orbit != null ? v.orbit.ApA.ToString("F1", inv) : "", v.orbit != null ? v.orbit.PeA.ToString("F1", inv) : "");
         }
 
         /// <summary>The status snapshot (also written to the harness's coop-status.txt).</summary>

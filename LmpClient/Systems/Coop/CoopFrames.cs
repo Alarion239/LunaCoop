@@ -135,6 +135,25 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
+        /// Sets the orbit of an unpacked, replayed vessel from a streamed state (the pilot's own position and velocity),
+        /// without moving the vessel. Its orbit line, apoapsis/periapsis and maneuver predictions then match the
+        /// pilot's instead of shaking with the replay's small corrections.
+        /// </summary>
+        public static void SetOrbitFromStream(Vessel vessel, CelestialBody body, Snapshot s)
+        {
+            var driver = vessel.orbitDriver;
+            if (driver == null || vessel.packed || vessel.mainBody != body || driver.updateMode != OrbitDriver.UpdateMode.TRACK_Phys) return;
+            var rootPos = BodyToWorldPos(body, ToD(s.Pos));
+            var worldRot = BodyToWorldRot(body, ToQ(s.Rot));
+            var comOffset = (QuaternionD)worldRot * (Vector3d)vessel.localCoM;
+            var comPos = rootPos + comOffset;
+            var srfAngVelWorld = BodyToWorldDir(body, ToD(s.AngVel));
+            var srfVelAtCom = BodyToWorldDir(body, ToD(s.Vel)) + Vector3d.Cross(srfAngVelWorld, comOffset);
+            var inertialVel = srfVelAtCom + body.getRFrmVel(comPos);
+            driver.orbit.UpdateFromStateVectors((comPos - body.position).xzy, inertialVel.xzy, body, Planetarium.GetUniversalTime());
+        }
+
+        /// <summary>
         /// The pose to give a vessel's rigidbodies inside a physics step so that the step's own simulation carries it
         /// to <paramref name="pose"/>. The game clock and the planets have already moved on to the end of the step;
         /// what is left is the rigidbodies' own motion, which is the surface velocity minus Krakensbane's frame

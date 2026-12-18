@@ -169,6 +169,8 @@ namespace LmpClient.Systems.VesselProtoSys
         /// </summary>
         public void ManeuverNodeAdded(Vessel vessel, PatchedConicSolver solver)
         {
+            //LunaCoop: co-op shares maneuver plans itself (CoopManeuverSync), no need to resend the whole ship
+            if (Coop.CoopReplicaSystem.CoopActive) return;
             if (VesselCommon.IsSpectating) return;
             if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName)) return;
 
@@ -181,6 +183,8 @@ namespace LmpClient.Systems.VesselProtoSys
         /// </summary>
         public void ManeuverNodeRemoved(Vessel vessel, PatchedConicSolver solver)
         {
+            //LunaCoop: co-op shares maneuver plans itself (CoopManeuverSync), no need to resend the whole ship
+            if (Coop.CoopReplicaSystem.CoopActive) return;
             if (VesselCommon.IsSpectating) return;
             if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName)) return;
 

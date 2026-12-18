@@ -98,6 +98,7 @@ namespace LmpClient.Systems.Coop
             TimingManager.LateUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, SendStreams);
             SetupRoutine(new RoutineDefinition(0, RoutineExecution.Update, Drain));
             SetupRoutine(new RoutineDefinition(1000, RoutineExecution.Update, PublishDebug));
+            SetupRoutine(new RoutineDefinition(0, RoutineExecution.Update, CoopManeuverSync.ManeuverTick));
         }
 
         protected override void OnDisabled()
@@ -114,6 +115,7 @@ namespace LmpClient.Systems.Coop
             _lastCockpit.Clear();
             while (_incomingMotion.TryDequeue(out _)) { }
             while (_incomingCockpit.TryDequeue(out _)) { }
+            CoopManeuverSync.Reset();
         }
 
         #endregion
@@ -336,6 +338,7 @@ namespace LmpClient.Systems.Coop
                 r.LastKind = kind;
                 try
                 {
+                    var streamed = pose;
                     Smooth(r, ref pose);
                     ApplyBlend(r, ref pose);
                     var body = FlightGlobals.Bodies[r.BodyIndex];
@@ -365,6 +368,9 @@ namespace LmpClient.Systems.Coop
                     }
                     r.LastAppliedPos = pose.Pos;
                     if (physics) r.LastPhysicsDriveRealtime = Time.realtimeSinceStartup;
+                    // The orbit KSP derives from the replayed rigidbodies shakes (eased position, set velocity, gravity
+                    // added by the step): take it straight from the pilot's own position and velocity instead.
+                    CoopFrames.SetOrbitFromStream(vessel, body, streamed);
                 }
                 catch (Exception e)
                 {

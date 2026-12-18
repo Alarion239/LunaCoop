@@ -231,6 +231,9 @@ namespace LmpClient.Network
                         case VesselMessageType.CoopSave:
                             CoopSaveSystem.Singleton.OnNetworkMessage(msg);
                             break;
+                        case VesselMessageType.CoopManeuvers:
+                            CoopManeuverSync.OnNetworkMessage(msg);
+                            break;
                         case VesselMessageType.CoopEditor:
                             CoopEditorSystem.Singleton.OnNetworkMessage(msg);
                             break;

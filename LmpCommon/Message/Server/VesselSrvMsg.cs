@@ -38,6 +38,7 @@ namespace LmpCommon.Message.Server
             [(ushort)VesselMessageType.CoopControl] = typeof(VesselCoopControlMsgData),
             [(ushort)VesselMessageType.CoopSave] = typeof(VesselCoopSaveMsgData),
             [(ushort)VesselMessageType.CoopEditor] = typeof(VesselCoopEditorMsgData),
+            [(ushort)VesselMessageType.CoopManeuvers] = typeof(VesselCoopManeuversMsgData),
         };
 
         public override ServerMessageType MessageType => ServerMessageType.Vessel;

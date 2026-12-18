@@ -165,6 +165,8 @@ namespace LmpClient.Systems.VesselProtoSys
         private void CheckAndSendManeuverChanges(Vessel vessel)
         {
             if (vessel == null) return;
+            //LunaCoop: co-op shares maneuver plans itself (CoopManeuverSync)
+            if (Coop.CoopReplicaSystem.CoopActive) return;
             if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName)) return;
 
             var signature = GetManeuverSignature(vessel);
