@@ -343,7 +343,11 @@ namespace LmpClient.Systems.Coop
                     // Coasting with the motion stream paused (a network hiccup) or on rails: follow the pilot's own
                     // orbit instead of holding still and then jumping ahead.
                     var coasting = r.Cockpit == null || r.Cockpit.MainThrottle < 0.001f;
-                    if (coasting && (kind == SampleKind.Held || vessel.packed) &&
+                    // Coasting in space with no engine or RCS input: the pilot's ship moves exactly along its orbit,
+                    // so place it there rather than guessing ahead between samples (that shook it by up to 3 m).
+                    var drifting = coasting && AboveAtmosphere(vessel) &&
+                                   (r.Cockpit == null || Math.Abs(r.Cockpit.X) + Math.Abs(r.Cockpit.Y) + Math.Abs(r.Cockpit.Z) < 0.001f);
+                    if (coasting && (kind == SampleKind.Held || vessel.packed || drifting) &&
                         CoopOrbitSync.TryOrbitPose(vessel, body, Planetarium.GetUniversalTime(), pose, out var onOrbit))
                     {
                         pose = onOrbit;
@@ -389,6 +393,9 @@ namespace LmpClient.Systems.Coop
                 }
             }
         }
+
+        private static bool AboveAtmosphere(Vessel v) =>
+            v.mainBody != null && (!v.mainBody.atmosphere || v.altitude > v.mainBody.atmosphereDepth);
 
         /// <summary>Eases the shown pose toward the newest prediction (see <see cref="PoseSmoother"/>).</summary>
         private static void Smooth(Replica r, ref Snapshot pose)

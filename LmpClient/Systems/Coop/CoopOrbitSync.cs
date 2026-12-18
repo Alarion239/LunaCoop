@@ -151,6 +151,17 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
+        /// Called where KSP works out a loaded vessel's orbit from its rigidbodies: for a vessel this game replays from
+        /// another player, use that player's orbit instead. False if not replayed or no recent orbit is known.
+        /// </summary>
+        public static bool ApplyIfReplayed(Vessel vessel, CelestialBody body)
+        {
+            if (vessel == null || vessel.packed || !CoopReplicaSystem.CoopActive) return false;
+            if (!CoopReplicaSystem.Singleton.IsDriving(vessel.id)) return false;
+            return ApplyToVessel(vessel, body);
+        }
+
+        /// <summary>
         /// The body-fixed pose (as the co-op stream writes it) of a vessel whose centre of mass is on the pilot's orbit
         /// at <paramref name="ut"/>, keeping the attitude and spin of <paramref name="attitude"/>.
         /// </summary>

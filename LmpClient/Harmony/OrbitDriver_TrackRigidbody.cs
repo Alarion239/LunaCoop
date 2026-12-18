@@ -60,6 +60,13 @@ namespace LmpClient.Harmony
                 //Do not call UpdateFromStateVectors as that would update the orbit data BASED on the current vessel position
                 return;
             }
+            else if (Systems.Coop.CoopOrbitSync.ApplyIfReplayed(driver.vessel, refBody))
+            {
+                //LunaCoop: a vessel another player flies keeps that player's exact orbit. Worked out from the replayed
+                //rigidbodies it shakes every physics step, and the map's orbit line is drawn from it.
+                driver.pos.Swizzle();
+                driver.vel.Swizzle();
+            }
             else
             {
                 driver.orbit.UpdateFromStateVectors(driver.pos, driver.vel, refBody, updateUT);
