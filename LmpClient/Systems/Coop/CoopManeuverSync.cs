@@ -113,6 +113,11 @@ namespace LmpClient.Systems.Coop
                 {
                     var vessel = FlightGlobals.FindVessel(plan.VesselId);
                     if (vessel == null || !vessel.loaded || vessel.patchedConicSolver == null) continue;
+                    if (vessel.isEVA)
+                    {
+                        (done ?? (done = new List<Guid>())).Add(plan.VesselId);
+                        continue;
+                    }
                     try
                     {
                         Apply(vessel, plan.Nodes);
@@ -155,7 +160,8 @@ namespace LmpClient.Systems.Coop
 
         private static void SendIfChanged(Vessel vessel)
         {
-            if (vessel == null || vessel.patchedConicSolver == null) return;
+            // A kerbal on EVA plans nothing worth sharing: plans belong to ships.
+            if (vessel == null || vessel.isEVA || vessel.patchedConicSolver == null) return;
             var current = Read(vessel);
             if (!Known.TryGetValue(vessel.id, out var known))
             {

@@ -252,6 +252,62 @@ namespace LmpClient.Systems.CoopDev
                         }
                         return "no crew";
                     }
+                case "kerbalcontacts":
+                    Coop.CoopReplicaContacts.Enabled = arg != "off";
+                    return "drawn kerbals separated from vessels: " + Coop.CoopReplicaContacts.Enabled;
+                case "contacts":
+                    {
+                        // contacts <vesselId> <vesselId>: how many of the two vessels' solid collider pairs the physics
+                        // engine currently lets touch.
+                        var ids = arg.Split(' ');
+                        var va = FlightGlobals.FindVessel(new Guid(ids[0]));
+                        var vb = FlightGlobals.FindVessel(new Guid(ids[1]));
+                        if (va == null || vb == null || !va.loaded || !vb.loaded) return "vessel not loaded";
+                        var ca = va.parts.SelectMany(p => p.GetComponentsInChildren<Collider>(true)).Where(c => c != null && !c.isTrigger).ToList();
+                        var cb = vb.parts.SelectMany(p => p.GetComponentsInChildren<Collider>(true)).Where(c => c != null && !c.isTrigger).ToList();
+                        var total = 0;
+                        var touching = 0;
+                        foreach (var a in ca)
+                        foreach (var b in cb)
+                        {
+                            total++;
+                            if (!Physics.GetIgnoreCollision(a, b)) touching++;
+                        }
+                        return $"touching {touching} of {total} collider pairs ({va.vesselName} / {vb.vesselName})";
+                    }
+                case "experiment":
+                    {
+                        // experiment run|collect|reset|state: the active vessel's science experiments. run gathers
+                        // data without the results dialog, collect moves it into the pod (KSP's "Collect all"), reset
+                        // runs the reset (a goo cleaned by a scientist ends the same way).
+                        var exps = vessel.FindPartModulesImplementing<ModuleScienceExperiment>();
+                        switch (arg)
+                        {
+                            case "run":
+                                var gather = typeof(ModuleScienceExperiment).GetMethod("gatherData",
+                                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                                var started = 0;
+                                foreach (var e in exps)
+                                {
+                                    if (e.Deployed || e.Inoperable) continue;
+                                    e.StartCoroutine((System.Collections.IEnumerator)gather.Invoke(e, new object[] { false }));
+                                    started++;
+                                }
+                                return $"running {started} of {exps.Count}";
+                            case "collect":
+                                var containers = vessel.FindPartModulesImplementing<ModuleScienceContainer>();
+                                if (containers.Count == 0) return "no container";
+                                containers[0].CollectAllEvent();
+                                return $"collected into {containers[0].part.partInfo.title}";
+                            case "reset":
+                                foreach (var e in exps) e.ResetExperiment();
+                                return $"reset {exps.Count}";
+                            default:
+                                var stored = vessel.FindPartModulesImplementing<ModuleScienceContainer>().Sum(c => c.GetScienceCount());
+                                return $"experiments={exps.Count} deployed={exps.Count(e => e.Deployed)} inoperable={exps.Count(e => e.Inoperable)} " +
+                                       $"withData={exps.Count(e => e.GetScienceCount() > 0)} inContainers={stored}";
+                        }
+                    }
                 case "evaevent":
                     {
                         // evaevent [text]: list the active kerbal's current FSM events, or run the first one whose

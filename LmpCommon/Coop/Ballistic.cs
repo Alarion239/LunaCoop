@@ -111,6 +111,22 @@ namespace LmpCommon.Coop
         /// <paramref name="omega"/> is the body's rotation (rad/s) in body-fixed axes; <paramref name="extra"/> a
         /// non-gravitational acceleration in the inertial axes that match the body-fixed ones at <c>s.Ut</c>.
         /// </summary>
+        /// <summary>
+        /// <see cref="Predict(Snapshot,double,double,Vec3d,Vec3d)"/>, but at most <paramref name="horizon"/> seconds past
+        /// the snapshot: later than that the state is held where the prediction got to (stamped with
+        /// <paramref name="ut"/>). The other game's ship on the ground, or flying under power, can only be guessed
+        /// a short way ahead; when its stream stalls (a hand-over, a network hiccup) it must wait there rather than
+        /// let small errors in the measured forces grow into drift and spin. A coasting ship's orbit is exact and
+        /// needs no horizon (pass infinity).
+        /// </summary>
+        public static Snapshot Predict(Snapshot s, double ut, double mu, Vec3d omega, Vec3d extra, double horizon)
+        {
+            if (!(ut - s.Ut > horizon)) return Predict(s, ut, mu, omega, extra);
+            var held = Predict(s, s.Ut + horizon, mu, omega, extra);
+            held.Ut = ut;
+            return held;
+        }
+
         public static Snapshot Predict(Snapshot s, double ut, double mu, Vec3d omega, Vec3d extra)
         {
             var dt = ut - s.Ut;

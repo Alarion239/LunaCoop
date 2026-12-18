@@ -79,7 +79,7 @@ namespace LmpClient.Systems.VesselProtoSys
                 if (subject != null)
                 {
                     LunaLog.Log("Detected a experiment transmission. Sending vessel definition to the server");
-                    System.MessageSender.SendVesselMessage(FlightGlobals.ActiveVessel, true, "Science transmitted");
+                    SendScienceChange(vessel ?? FlightGlobals.ActiveVessel, "Science transmitted");
 
                     ShareScienceSubjectSystem.Singleton.MessageSender.SendScienceSubjectMessage(subject);
                 }
@@ -98,7 +98,7 @@ namespace LmpClient.Systems.VesselProtoSys
                 if (subject != null)
                 {
                     LunaLog.Log("Detected a experiment stored. Sending vessel definition to the server");
-                    System.MessageSender.SendVesselMessage(FlightGlobals.ActiveVessel, true, "Science stored");
+                    SendScienceChange(FlightGlobals.ActiveVessel, "Science stored");
 
                     ShareScienceSubjectSystem.Singleton.MessageSender.SendScienceSubjectMessage(subject);
                 }
@@ -113,8 +113,66 @@ namespace LmpClient.Systems.VesselProtoSys
             if (FlightGlobals.ActiveVessel != null && !VesselCommon.IsSpectating)
             {
                 LunaLog.Log("Detected a experiment reset. Sending vessel definition to the server");
-                System.MessageSender.SendVesselMessage(FlightGlobals.ActiveVessel, true, "Experiment reset");
+                SendScienceChange(data ?? FlightGlobals.ActiveVessel, "Experiment reset");
             }
+        }
+
+        /// <summary>
+        /// LunaCoop: how long after a science change its ship is sent. KSP resets an experiment in a coroutine that
+        /// first plays the closing animation; the event fires as it starts, so a ship sent at once still showed the
+        /// experiment run, and that stale copy undid the reset in the other game.
+        /// </summary>
+        private const float CoopScienceSendDelay = 2.5f;
+
+        /// <summary>
+        /// Sends the ship whose science changed. In co-op: once per burst (collecting or resetting a whole ship fires
+        /// one event per experiment, and each copy made the other game rebuild the ship it may be sitting in), after
+        /// the change is complete, the ship that holds the experiment (not the kerbal who reset it from outside), and
+        /// only from the game that simulates that ship. The other game's resets reach it as part actions
+        /// (<see cref="Coop.CoopPartActions"/>), and it sends the result.
+        /// </summary>
+        private void SendScienceChange(Vessel vessel, string reason)
+        {
+            if (vessel == null) return;
+            if (!Coop.CoopReplicaSystem.CoopActive)
+            {
+                System.MessageSender.SendVesselMessage(vessel, true, reason);
+                return;
+            }
+            var me = SettingsSystem.CurrentSettings.PlayerName;
+            if (LockSystem.LockQuery.UpdateLockExists(vessel.id) && !LockSystem.LockQuery.UpdateLockBelongsToPlayer(vessel.id, me))
+                return;
+            ScheduleScienceSend(vessel.id, reason);
+        }
+
+        /// <summary>When each ship with a science change is due to be sent (pushed back by every further change).</summary>
+        private static readonly System.Collections.Generic.Dictionary<Guid, float> ScienceSendDue =
+            new System.Collections.Generic.Dictionary<Guid, float>();
+
+        private void ScheduleScienceSend(Guid vesselId, string reason)
+        {
+            var pending = ScienceSendDue.ContainsKey(vesselId);
+            ScienceSendDue[vesselId] = UnityEngine.Time.realtimeSinceStartup + CoopScienceSendDelay;
+            if (!pending) WaitForScienceSend(vesselId, reason, CoopScienceSendDelay);
+        }
+
+        private void WaitForScienceSend(Guid vesselId, string reason, float delay)
+        {
+            CoroutineUtil.StartDelayedRoutine("CoopScienceSend", () =>
+            {
+                if (!ScienceSendDue.TryGetValue(vesselId, out var due)) return;
+                var left = due - UnityEngine.Time.realtimeSinceStartup;
+                if (left > 0.05f)
+                {
+                    WaitForScienceSend(vesselId, reason, left);
+                    return;
+                }
+                ScienceSendDue.Remove(vesselId);
+                var vessel = FlightGlobals.FindVessel(vesselId);
+                if (vessel == null) return;
+                LunaLog.Log($"[LMP]: [Coop] Sending {vessel.vesselName} after its science changed ({reason})");
+                System.MessageSender.SendVesselMessage(vessel, true, reason);
+            }, delay);
         }
 
         public void PartUndocked(Part part, DockedVesselInfo dockedInfo, Vessel originalVessel)

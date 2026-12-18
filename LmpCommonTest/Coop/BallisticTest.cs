@@ -119,5 +119,57 @@ namespace LmpCommonTest.Coop
                 prev = p;
             }
         }
+    
+        private static Snapshot Landed(out Vec3d support)
+        {
+            var x = new Vec3d(600000, 0, 0);
+            support = x * (KerbinMu / Math.Pow(x.Length, 3)) + Ballistic.Cross(KerbinSpin, Ballistic.Cross(KerbinSpin, x));
+            return new Snapshot { Ut = 0, Pos = x, Vel = Vec3d.Zero, Rot = Quatd.Identity, AngVel = new Vec3d(0, 0, 0.05) };
+        }
+
+        [TestMethod]
+        public void AStalledShipOnTheGroundWaitsAtTheHorizon()
+        {
+            // The measured ground support is 1% off (noise in two velocity samples): fine for a fraction of a
+            // second, not for a stall of several.
+            var s = Landed(out var support);
+            var measured = support * 1.01;
+            var atHorizon = Ballistic.Predict(s, 0.5, KerbinMu, KerbinSpin, measured, 0.5);
+            var stalled = Ballistic.Predict(s, 5.0, KerbinMu, KerbinSpin, measured, 0.5);
+            Assert.AreEqual(5.0, stalled.Ut, 1e-12);
+            Assert.AreEqual(0, (stalled.Pos - atHorizon.Pos).Length, 1e-9, "held where the prediction stopped");
+            Assert.AreEqual(0, Quatd.AngleDeg(stalled.Rot, atHorizon.Rot), 1e-6, "attitude held too");
+            Assert.AreEqual(0.05 * 0.5 * 180 / Math.PI, Quatd.AngleDeg(s.Rot, stalled.Rot), 1e-3, "turned for the horizon only");
+            Assert.IsTrue((stalled.Pos - s.Pos).Length < 0.02, $"drift {(stalled.Pos - s.Pos).Length} m");
+
+            // Without the horizon the error grows, and after a second the support runs out and it falls.
+            var unlimited = Ballistic.Predict(s, 5.0, KerbinMu, KerbinSpin, measured);
+            Assert.IsTrue((unlimited.Pos - s.Pos).Length > 1, $"unlimited drift {(unlimited.Pos - s.Pos).Length} m");
+        }
+
+        [TestMethod]
+        public void WithinTheHorizonOrWithoutOneItIsThePlainPrediction()
+        {
+            var s = Landed(out var support);
+            var plain = Ballistic.Predict(s, 0.3, KerbinMu, KerbinSpin, support);
+            var limited = Ballistic.Predict(s, 0.3, KerbinMu, KerbinSpin, support, 0.5);
+            Assert.AreEqual(0, (plain.Pos - limited.Pos).Length, 1e-12);
+
+            var orbit = new Snapshot { Ut = 0, Pos = new Vec3d(700000, 0, 0), Vel = new Vec3d(0, 0, 2246), Rot = Quatd.Identity };
+            var far = Ballistic.Predict(orbit, 600, KerbinMu, KerbinSpin, Vec3d.Zero);
+            var unlimited = Ballistic.Predict(orbit, 600, KerbinMu, KerbinSpin, Vec3d.Zero, double.PositiveInfinity);
+            Assert.AreEqual(0, (far.Pos - unlimited.Pos).Length, 1e-9);
+        }
+
+        [TestMethod]
+        public void TheHorizonDoesNotLimitLookingBack()
+        {
+            // The step back before each physics step goes the other way and must not be held.
+            var s = Landed(out var support);
+            s.Vel = new Vec3d(0, 3, 0);
+            var back = Ballistic.Predict(s, -0.02, KerbinMu, KerbinSpin, support, 0.5);
+            Assert.AreEqual(-0.02, back.Ut, 1e-12);
+            Assert.AreEqual(-0.06, (back.Pos - s.Pos).Y, 1e-3);
+        }
     }
 }

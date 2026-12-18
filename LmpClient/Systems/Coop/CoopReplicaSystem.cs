@@ -64,6 +64,8 @@ namespace LmpClient.Systems.Coop
             public bool HasShown;
             public Quatd BlendRot = Quatd.Identity;
             public float BlendStartRealtime = -1f;
+            /// <summary>The samples are this game's own (it was flying the vessel), not yet the other player's.</summary>
+            public bool OwnHistory;
             /// <summary>Realtime of the last physics frame this game placed the vessel from the stream.</summary>
             public float LastPhysicsDriveRealtime = -1f;
             public SampleKind LastKind;
@@ -113,6 +115,7 @@ namespace LmpClient.Systems.Coop
             TimingManager.LateUpdateRemove(TimingManager.TimingStage.ObscenelyEarly, LateDrive);
             TimingManager.LateUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, SendStreams);
             foreach (var r in Replicas.Values) StopDriving(r);
+            CoopReplicaContacts.ReleaseAll();
             Replicas.Clear();
             _lastMotionSent.Clear();
             _lastMotionUt.Clear();
@@ -217,6 +220,15 @@ namespace LmpClient.Systems.Coop
                 var late = r.Buffer.Count > 0 && m.Snapshot.Ut < r.Buffer.Newest.Ut;
                 if (r.Buffer.Add(m.Snapshot))
                 {
+                    if (r.OwnHistory)
+                    {
+                        // The other player's first sample after this game handed them the vessel. Their copy has
+                        // settled a little differently (a kerbal's push off, the ground): ease the vessel across to
+                        // it rather than snap.
+                        r.OwnHistory = false;
+                        if (r.Driving && r.FlyByWireVessel != null && r.FlyByWireVessel.loaded)
+                            BeginBlend(r, r.FlyByWireVessel);
+                    }
                     r.Delay.AddSample((now - m.Snapshot.Ut) / rate);
                     if (late)
                     {
@@ -335,13 +347,23 @@ namespace LmpClient.Systems.Coop
 
             var spin = BodySpin(body);
             var extra = Vec3d.Zero;
+            var horizon = double.PositiveInfinity;
             if (!Coasting(r))
+            {
                 extra = Ballistic.ExtraAcceleration(r.Buffer.AtOrBefore(newest.Ut - 0.1 * rate), newest, body.gravParameter, spin);
+                horizon = HoldAfter * rate;
+            }
             r.Extra = extra;
-            pose = Ballistic.Predict(newest, now, body.gravParameter, spin, extra);
+            pose = Ballistic.Predict(newest, now, body.gravParameter, spin, extra, horizon);
             r.Buffer.Trim(newest.Ut - 2.0 * rate);
             return true;
         }
+
+        /// <summary>
+        /// How far past its newest sample a ship that is not coasting is predicted before it waits for the stream
+        /// (a hand-over to the other game stalls the stream for most of a second).
+        /// </summary>
+        private const double HoldAfter = 0.5;
 
         /// <summary>The body's rotation (rad/s) in body-fixed axes, as KSP turns its surface.</summary>
         public static Vec3d BodySpin(CelestialBody body) => CoopFrames.FromD(CoopFrames.WorldToBodyDir(body, body.angularVelocity));
@@ -360,7 +382,13 @@ namespace LmpClient.Systems.Coop
                    v.situation != Vessel.Situations.PRELAUNCH;
         }
 
-        private void FixedDrive() => Drive(true);
+        private void FixedDrive()
+        {
+            Drive(true);
+            if (!Enabled || !HighLogic.LoadedSceneIsFlight) return;
+            try { CoopReplicaContacts.Tick(Replicas); }
+            catch (Exception e) { LunaLog.LogError($"[Coop] Error separating replica kerbals: {e}"); }
+        }
 
         private void LateDrive() => Drive(false);
 
@@ -600,6 +628,7 @@ namespace LmpClient.Systems.Coop
             }
             own.Buffer.Add(s);
             own.Buffer.Trim(ut - 2.0);
+            own.OwnHistory = true;
             own.LastReceiveRealtime = Time.realtimeSinceStartup;
 
             var data = MessageFactory.CreateNewMessageData<VesselCoopMotionMsgData>();
