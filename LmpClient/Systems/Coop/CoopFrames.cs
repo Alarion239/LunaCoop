@@ -159,9 +159,14 @@ namespace LmpClient.Systems.Coop
         /// what is left is the rigidbodies' own motion, which is the surface velocity minus Krakensbane's frame
         /// velocity (above 5 m/s KSP keeps the active vessel nearly still and moves the world instead).
         /// </summary>
-        public static Snapshot BeforePhysicsStep(CelestialBody body, Snapshot pose, double dt)
+        public static Snapshot BeforePhysicsStep(CelestialBody body, Snapshot pose, double dt) =>
+            BeforePhysicsStep(body, pose, dt, Vec3d.Zero);
+
+        /// <param name="extra">What besides gravity accelerates the vessel (see <see cref="Ballistic.ExtraAcceleration"/>).</param>
+        public static Snapshot BeforePhysicsStep(CelestialBody body, Snapshot pose, double dt, Vec3d extra)
         {
-            var back = SnapshotBuffer.Extrapolate(pose, -dt);
+            // One step back along the vessel's real path (gravity and the body's rotation included), not a straight line.
+            var back = Ballistic.Predict(pose, pose.Ut - dt, body.gravParameter, CoopReplicaSystem.BodySpin(body), extra);
             back.Pos = back.Pos + FromD(WorldToBodyDir(body, Krakensbane.GetFrameVelocity())) * dt;
             return back;
         }

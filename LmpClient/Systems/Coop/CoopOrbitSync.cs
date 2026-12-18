@@ -138,19 +138,6 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
-        /// Gives a replayed, unpacked vessel the pilot's orbit (its line, Ap/Pe and maneuver predictions), without
-        /// moving it. False if no recent orbit is known.
-        /// </summary>
-        public static bool ApplyToVessel(Vessel vessel, CelestialBody body)
-        {
-            var driver = vessel.orbitDriver;
-            if (driver == null || vessel.mainBody != body || !InSpace(vessel)) return false;
-            if (!TryGetOrbit(vessel.id, body, out var o)) return false;
-            driver.orbit.SetOrbit(o.inclination, o.eccentricity, o.semiMajorAxis, o.LAN, o.argumentOfPeriapsis, o.meanAnomalyAtEpoch, o.epoch, body);
-            return true;
-        }
-
-        /// <summary>
         /// Puts a vessel this game now flies onto the previous pilot's orbit: compares the orbit KSP works out from
         /// its rigidbodies with the pilot's and corrects the difference. Measuring KSP's own result (not predicting
         /// it) cancels any timing offset of the take-over.
@@ -198,16 +185,6 @@ namespace LmpClient.Systems.Coop
             return true;
         }
 
-        /// <summary>
-        /// Called where KSP works out a loaded vessel's orbit from its rigidbodies: for a vessel this game replays from
-        /// another player, use that player's orbit instead. False if not replayed or no recent orbit is known.
-        /// </summary>
-        public static bool ApplyIfReplayed(Vessel vessel, CelestialBody body)
-        {
-            if (vessel == null || vessel.packed || !CoopReplicaSystem.CoopActive) return false;
-            if (!CoopReplicaSystem.Singleton.IsDriving(vessel.id)) return false;
-            return ApplyToVessel(vessel, body);
-        }
 
         /// <summary>
         /// The body-fixed pose (as the co-op stream writes it) of a vessel whose centre of mass is on the pilot's orbit

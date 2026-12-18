@@ -27,7 +27,7 @@ namespace LmpClient.Systems.VesselPartSyncCallSys
             var vessel = FlightGlobals.FindVessel(VesselId);
             if (vessel == null || !vessel.loaded) return;
 
-            if (!VesselCommon.DoVesselChecks(VesselId))
+            if (!VesselCommon.DoVesselChecks(VesselId) && !Coop.CoopPartActions.AcceptForOwnVessel(MethodName))
                 return;
 
             var part = vessel.protoVessel.GetProtoPart(PartFlightId);
@@ -38,7 +38,16 @@ namespace LmpClient.Systems.VesselPartSyncCallSys
                 {
                     if (module.moduleRef != null)
                     {
-                        module.moduleRef.GetType().GetMethod(MethodName, AccessTools.all)?.Invoke(module.moduleRef, null);
+                        var method = module.moduleRef.GetType().GetMethod(MethodName, AccessTools.all, null, System.Type.EmptyTypes, null);
+                        if (MethodName == Coop.CoopPartActions.ResetMethod)
+                        {
+                            Coop.CoopPartActions.Apply(() => method?.Invoke(module.moduleRef, null));
+                            LunaLog.Log($"[Coop] Reset {part.partInfo?.title} on {vessel.vesselName} as the other player did");
+                        }
+                        else
+                        {
+                            method?.Invoke(module.moduleRef, null);
+                        }
                         PartModuleEvent.onPartModuleMethodProcessed.Fire(module, MethodName);
                     }
                 }

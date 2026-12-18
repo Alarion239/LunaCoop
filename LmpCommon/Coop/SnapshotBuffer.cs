@@ -41,6 +41,14 @@ namespace LmpCommon.Coop
         public Snapshot Newest => _items[_items.Count - 1];
         public Snapshot Oldest => _items[0];
 
+        /// <summary>The newest sample taken at or before <paramref name="ut"/> (the oldest if none is).</summary>
+        public Snapshot AtOrBefore(double ut)
+        {
+            for (var i = _items.Count - 1; i >= 0; i--)
+                if (_items[i].Ut <= ut) return _items[i];
+            return _items[0];
+        }
+
         public void Clear() => _items.Clear();
 
         /// <summary>Adds a snapshot keeping time order. Duplicates and samples older than everything kept are dropped.</summary>

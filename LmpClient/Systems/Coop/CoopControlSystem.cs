@@ -273,7 +273,6 @@ namespace LmpClient.Systems.Coop
                 var now = Planetarium.GetUniversalTime();
                 var body = FlightGlobals.Bodies[h.BodyIndex];
                 var pose = SnapshotBuffer.Extrapolate(h.Snapshot, Math.Max(0, Math.Min(1.0, now - h.Snapshot.Ut)));
-                pose = OnPilotsOrbit(v, body, pose, h.Throttle);
                 CoopFrames.Apply(v, body, CoopFrames.BeforePhysicsStep(body, pose, TimeWarp.fixedDeltaTime), true);
             }
 
@@ -283,8 +282,7 @@ namespace LmpClient.Systems.Coop
                 // The replay may or may not have placed the vessel yet in this physics step: place it once more exactly
                 // as the replay does each step and fly on from there.
                 var body = FlightGlobals.Bodies[replica.BodyIndex];
-                atNow = OnPilotsOrbit(v, body, atNow, replica.Cockpit?.MainThrottle ?? 0f);
-                CoopFrames.Apply(v, body, CoopFrames.BeforePhysicsStep(body, atNow, TimeWarp.fixedDeltaTime), true);
+                CoopFrames.Apply(v, body, CoopFrames.BeforePhysicsStep(body, atNow, TimeWarp.fixedDeltaTime, replica.Extra), true);
             }
 
             var throttle = h?.Throttle ?? CoopReplicaSystem.Singleton.GetReplica(v.id)?.Cockpit?.MainThrottle ?? 0f;
@@ -301,26 +299,6 @@ namespace LmpClient.Systems.Coop
         }
 
         #endregion
-
-        /// <summary>
-        /// When coasting, moves the take-over pose onto the previous pilot's own orbit (position and velocity), so the
-        /// orbit carries on unchanged instead of picking up the replay's small speed error, which near escape speed
-        /// changes the apoapsis by thousands of kilometres.
-        /// </summary>
-        private static Snapshot OnPilotsOrbit(Vessel v, CelestialBody body, Snapshot pose, float throttle)
-        {
-            if (throttle > 0.001f) return pose;
-            if (v.isEVA || !CoopReplicaSystem.Singleton.TryShownOrbitPose(v, body, pose.Ut, pose, out var onOrbit)) return pose;
-            var gap = (onOrbit.Pos - pose.Pos).Length;
-            var dv = (onOrbit.Vel - pose.Vel).Length;
-            if (gap > 100)
-            {
-                LunaLog.Log($"[Coop] Not moving {v.vesselName} onto the pilot's orbit at take-over: {gap:F1} m away");
-                return pose;
-            }
-            LunaLog.Log($"[Coop] Took over {v.vesselName} on the pilot's orbit ({gap:F2} m, {dv:F3} m/s from the replay)");
-            return onOrbit;
-        }
 
         /// <summary>
         /// A few physics steps after taking the controls while coasting, put the vessel exactly on the previous

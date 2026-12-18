@@ -31,6 +31,8 @@ namespace LmpClient.Systems.Coop
         private class Plan
         {
             public Guid VesselId;
+            /// <summary>Game time of the edit this plan is the result of (repeats carry the same time).</summary>
+            public double EditedUt;
             public readonly List<Node> Nodes = new List<Node>();
         }
 
@@ -40,6 +42,12 @@ namespace LmpClient.Systems.Coop
         /// <summary>The plan both games agree on per vessel: what we last sent or applied.</summary>
         private static readonly Dictionary<Guid, List<Node>> Known = new Dictionary<Guid, List<Node>>();
         private static readonly Dictionary<Guid, float> LastChange = new Dictionary<Guid, float>();
+        /// <summary>
+        /// Game time of the newest edit per vessel, here or in the other game. A plan from an older edit is stale:
+        /// it was sent before that game saw the newer one (a deleted node must not come back from a message that
+        /// crossed the deletion on the way).
+        /// </summary>
+        private static readonly Dictionary<Guid, double> EditedUt = new Dictionary<Guid, double>();
         private static float _lastSendCheck;
         /// <summary>The pilot repeats an unchanged plan this often, for a player who joins the ship later.</summary>
         private const float KeepAlive = 5f;
@@ -53,6 +61,7 @@ namespace LmpClient.Systems.Coop
             Pending.Clear();
             Known.Clear();
             LastChange.Clear();
+            EditedUt.Clear();
         }
 
         /// <summary>Network thread. Recycles the message.</summary>
@@ -61,7 +70,7 @@ namespace LmpClient.Systems.Coop
             try
             {
                 if (!(msg.Data is VesselCoopManeuversMsgData d)) return;
-                var plan = new Plan { VesselId = d.VesselId };
+                var plan = new Plan { VesselId = d.VesselId, EditedUt = d.GameTime };
                 for (var i = 0; i < d.Count; i++)
                     plan.Nodes.Add(new Node { Ut = d.Ut[i], Dv = new Vector3d(d.DvX[i], d.DvY[i], d.DvZ[i]) });
                 Incoming.Enqueue(plan);
@@ -82,7 +91,18 @@ namespace LmpClient.Systems.Coop
             }
 
             while (Incoming.TryDequeue(out var plan))
+            {
+                EditedUt.TryGetValue(plan.VesselId, out var newest);
+                // A clock that went back (a loaded save) makes every remembered edit look newer: forget them then.
+                if (newest > Planetarium.GetUniversalTime() + 60) newest = 0;
+                if (plan.EditedUt < newest)
+                {
+                    LunaLog.Log($"[LMP]: [Coop] Ignored an older maneuver plan ({Describe(plan.Nodes)}, edited {newest - plan.EditedUt:F1} s before the current one)");
+                    continue;
+                }
+                EditedUt[plan.VesselId] = plan.EditedUt;
                 Pending[plan.VesselId] = plan;
+            }
 
             if (!HighLogic.LoadedSceneIsFlight) return;
 
@@ -153,6 +173,7 @@ namespace LmpClient.Systems.Coop
             }
 
             Known[vessel.id] = current;
+            EditedUt[vessel.id] = Planetarium.GetUniversalTime();
             Send(vessel, current, true);
         }
 
@@ -161,7 +182,8 @@ namespace LmpClient.Systems.Coop
             LastChange[vessel.id] = Time.realtimeSinceStartup;
             var data = SystemBase.MessageFactory.CreateNewMessageData<VesselCoopManeuversMsgData>();
             data.VesselId = vessel.id;
-            data.GameTime = Planetarium.GetUniversalTime();
+            // The edit's time, not the send time: a repeat must not look newer than an edit the other game made since.
+            data.GameTime = EditedUt.TryGetValue(vessel.id, out var edited) ? edited : Planetarium.GetUniversalTime();
             data.EnsureCapacity(current.Count);
             data.Count = current.Count;
             for (var i = 0; i < current.Count; i++)

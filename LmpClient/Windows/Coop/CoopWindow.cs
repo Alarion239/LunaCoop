@@ -287,7 +287,7 @@ namespace LmpClient.Windows.Coop
                 worstDelay = Math.Max(worstDelay, r.Delay.Delay);
                 var v = FlightGlobals.FindVessel(r.VesselId);
                 Sb.AppendLine($"{(v != null ? v.vesselName : r.VesselId.ToString().Substring(0, 8))}: lag {Math.Round(r.Delay.MeanLag * 1000)} ms, " +
-                              $"jitter {Math.Round(r.Delay.LagDeviation * 1000)} ms, drawn {Math.Round(r.Delay.Delay * 1000)} ms behind and projected to now");
+                              $"jitter {Math.Round(r.Delay.LagDeviation * 1000)} ms, predicted to now from its latest state");
             }
             _netDetails = Sb.Length > 0 ? Sb.ToString().TrimEnd() : "No ships are being received right now.";
             var stuck = CoopLinkWatch.Warning != null;

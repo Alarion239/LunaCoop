@@ -16,7 +16,7 @@ namespace LmpClient.Systems.VesselPartSyncCallSys
             if (!(msg.Data is VesselPartSyncCallMsgData msgData)) return;
 
             //We received a msg for our own controlled/updated vessel so ignore it
-            if (!VesselCommon.DoVesselChecks(msgData.VesselId))
+            if (!VesselCommon.DoVesselChecks(msgData.VesselId) && !Coop.CoopPartActions.AcceptForOwnVessel(msgData.MethodName))
                 return;
 
             if (!System.VesselPartsSyncs.ContainsKey(msgData.VesselId))
