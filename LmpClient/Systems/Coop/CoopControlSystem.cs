@@ -53,6 +53,10 @@ namespace LmpClient.Systems.Coop
         private readonly ConcurrentQueue<ControlMsg> _incoming = new ConcurrentQueue<ControlMsg>();
         private PendingTake _pending;
 
+        /// <summary>After a take-over while coasting: physics steps since, for matching the previous pilot's orbit.</summary>
+        private Guid _settleVesselId = Guid.Empty;
+        private int _settleSteps;
+
         private static string Me => SettingsSystem.CurrentSettings.PlayerName;
 
         public CoopControlSystem()
@@ -250,6 +254,7 @@ namespace LmpClient.Systems.Coop
         /// <summary>Once the controls are ours, continue the flight from the pilot's handover state.</summary>
         private void FixedHandover()
         {
+            FixedSettleOrbit();
             var p = _pending;
             if (p == null || !p.LockRequested) return;
             var v = FlightGlobals.FindVessel(p.VesselId);
@@ -288,6 +293,11 @@ namespace LmpClient.Systems.Coop
             LunaScreenMsg.PostScreenMessage("You have the controls", 3f, ScreenMessageStyle.UPPER_CENTER);
             LunaLog.Log($"[Coop] Took the controls of {v.vesselName} ({(continuing ? "continuing from the stream" : h != null && h.HasSnapshot ? "from the handover snapshot" : "as is")})");
             _pending = null;
+            if (throttle < 0.001f)
+            {
+                _settleVesselId = v.id;
+                _settleSteps = 0;
+            }
         }
 
         #endregion
@@ -310,6 +320,34 @@ namespace LmpClient.Systems.Coop
             }
             LunaLog.Log($"[Coop] Took over {v.vesselName} on the pilot's orbit ({gap:F2} m, {dv:F3} m/s from the replay)");
             return onOrbit;
+        }
+
+        /// <summary>
+        /// A few physics steps after taking the controls while coasting, put the vessel exactly on the previous
+        /// pilot's orbit (twice, the second pass catching what the first left). Near an encounter a 0.01 m/s
+        /// difference moves the periapsis there by kilometres; this keeps a round trip of the controls from
+        /// changing the orbit at all.
+        /// </summary>
+        private void FixedSettleOrbit()
+        {
+            if (_settleVesselId == Guid.Empty) return;
+            var v = FlightGlobals.ActiveVessel;
+            if (v == null || v.id != _settleVesselId || !v.loaded || v.packed ||
+                !LockSystem.LockQuery.ControlLockBelongsToPlayer(v.id, Me) ||
+                v.ctrlState.mainThrottle > 0.001f ||
+                Math.Abs(v.ctrlState.X) + Math.Abs(v.ctrlState.Y) + Math.Abs(v.ctrlState.Z) > 0.001f)
+            {
+                _settleVesselId = Guid.Empty;
+                return;
+            }
+
+            _settleSteps++;
+            if (_settleSteps != 3 && _settleSteps != 6) return;
+            if (CoopOrbitSync.MatchOrbit(v, out var posError, out var velError))
+                LunaLog.Log($"[Coop] Matched the previous pilot's orbit after the take-over (pass {_settleSteps / 3}: {posError:F2} m, {velError:F4} m/s)");
+            else
+                LunaLog.Log($"[Coop] Did not match the previous pilot's orbit after the take-over (pass {_settleSteps / 3}: {posError:F2} m, {velError:F4} m/s)");
+            if (_settleSteps >= 6) _settleVesselId = Guid.Empty;
         }
 
         private bool DevCommand(string verb, string arg, out string result)

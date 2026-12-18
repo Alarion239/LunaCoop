@@ -151,6 +151,43 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
+        /// Moves a vessel this game now flies onto the previous pilot's orbit: compares the orbit KSP works out from
+        /// its rigidbodies with the pilot's at the same moment and shifts every part by the difference in position
+        /// and velocity. Measuring KSP's own result (not predicting it) cancels any timing offset of the take-over.
+        /// Returns false (and changes nothing) when no orbit is known or the difference is too large to be one.
+        /// </summary>
+        public static bool MatchOrbit(Vessel v, out double posError, out double velError)
+        {
+            posError = velError = double.NaN;
+            if (v == null || !v.loaded || v.packed || v.orbit == null || v.mainBody == null) return false;
+            if (!TryGetOrbit(v.id, v.mainBody, out var target)) return false;
+
+            var ut = Planetarium.GetUniversalTime();
+            var dPos = (target.getRelativePositionAtUT(ut) - v.orbit.getRelativePositionAtUT(ut)).xzy;
+            var dVel = (target.getOrbitalVelocityAtUT(ut) - v.orbit.getOrbitalVelocityAtUT(ut)).xzy;
+            posError = dPos.magnitude;
+            velError = dVel.magnitude;
+            if (double.IsNaN(posError) || double.IsNaN(velError) || posError > 50 || velError > 0.5) return false;
+
+            var shift = (Vector3)dPos;
+            var push = (Vector3)dVel;
+            for (var i = 0; i < v.parts.Count; i++)
+            {
+                var part = v.parts[i];
+                if (part == null) continue;
+                if (part.rb != null)
+                {
+                    part.rb.position += shift;
+                    part.rb.velocity += push;
+                }
+                part.partTransform.position += shift;
+            }
+            v.orbit.SetOrbit(target.inclination, target.eccentricity, target.semiMajorAxis, target.LAN,
+                target.argumentOfPeriapsis, target.meanAnomalyAtEpoch, target.epoch, target.referenceBody);
+            return true;
+        }
+
+        /// <summary>
         /// Called where KSP works out a loaded vessel's orbit from its rigidbodies: for a vessel this game replays from
         /// another player, use that player's orbit instead. False if not replayed or no recent orbit is known.
         /// </summary>
