@@ -48,6 +48,7 @@ namespace LmpClient.Systems.Warp
             _sentMaxRails = _sentMaxPhysics = -1;
             _sentReason = null;
             Applying = false;
+            _warpToUT = double.NaN;
         }
 
         /// <summary>Game time the shared clock says we should be at right now.</summary>
@@ -117,6 +118,8 @@ namespace LmpClient.Systems.Warp
                 UpdateAndSendLimits();
             }
 
+            UpdateWarpTo();
+
             // KSP may refuse or drop a rate on its own (e.g. warp-to finishing). Keep KSP on the shared level.
             EnforceLevel();
         }
@@ -125,6 +128,12 @@ namespace LmpClient.Systems.Warp
         {
             var newLevel = state.Physics ? WarpLevel.PhysicsWarp(state.Index) : WarpLevel.Rails(state.Index);
             var changed = newLevel != Level;
+            if (WarpToActive && changed && !string.IsNullOrEmpty(state.RequestedBy) && state.RequestedBy != "Server" &&
+                state.RequestedBy != SettingsSystem.CurrentSettings.PlayerName)
+            {
+                LunaLog.Log($"[LMP]: [Coop] Warp-to cancelled: {state.RequestedBy} changed the shared warp");
+                _warpToUT = double.NaN;
+            }
             Level = newLevel;
             RequestedBy = state.RequestedBy;
             LimitingPlayer = state.LimitingPlayer;
@@ -182,6 +191,12 @@ namespace LmpClient.Systems.Warp
         {
             if (Applying) return true;
 
+            if (WarpToActive)
+            {
+                LunaLog.Log("[LMP]: [Coop] Warp-to cancelled: warp changed by hand");
+                _warpToUT = double.NaN;
+            }
+
             var physics = TimeWarp.fetch != null && TimeWarp.WarpMode == TimeWarp.Modes.LOW;
             var requested = physics ? WarpLevel.PhysicsWarp(rateIndex) : WarpLevel.Rails(rateIndex);
             if (requested != Level)
@@ -194,8 +209,101 @@ namespace LmpClient.Systems.Warp
             SendRequest(WarpLevel.Normal);
         }
 
-        private static void SendRequest(WarpLevel level)
+        #region Warp to a time (warp to morning, warp to a maneuver node...)
+
+        // KSP's own TimeWarp.WarpTo ramps the rate locally and at the end sets the clock back to the exact time, which
+        // the shared clock can't follow, and every rate change here is a round trip to the server (at 100,000x a
+        // 0.1 s delay is almost 3 hours). Instead: ask the server for the fastest rate that still leaves a margin
+        // of real seconds before the target, and step down as it gets close, so a late step never overshoots.
+        private double _warpToUT = double.NaN;
+        private int _warpToSentIndex = -1;
+        private ScreenMessage _warpToMessage;
+        private float _warpToMessageTime;
+
+        public bool WarpToActive => !double.IsNaN(_warpToUT);
+
+        /// <summary>Called instead of TimeWarp.WarpTo while the clock is shared.</summary>
+        public void StartWarpTo(double ut)
         {
+            var remaining = ut - Planetarium.GetUniversalTime();
+            if (remaining <= 1) return;
+            _warpToUT = ut;
+            _warpToSentIndex = -1;
+            LunaLog.Log($"[LMP]: [Coop] Warp-to: {KSPUtil.PrintTime(remaining, 3, false)} ahead (UT {ut:F0})");
+            UpdateWarpTo();
+        }
+
+        /// <summary>Called instead of TimeWarp.CancelAutoWarp: true if a warp-to was running and is now stopped.</summary>
+        public bool CancelWarpTo()
+        {
+            if (!WarpToActive) return false;
+            _warpToUT = double.NaN;
+            if (_warpToMessage != null) _warpToMessage.duration = 0;
+            if (!Level.IsNormal) SendRequest(WarpLevel.Normal);
+            LunaLog.Log("[LMP]: [Coop] Warp-to cancelled");
+            return true;
+        }
+
+        private void UpdateWarpTo()
+        {
+            if (!WarpToActive) return;
+            if (TimeWarp.fetch == null || !HighLogic.LoadedSceneIsGame)
+            {
+                _warpToUT = double.NaN;
+                return;
+            }
+
+            var remaining = _warpToUT - Planetarium.GetUniversalTime();
+            var margin = 1.0 + 2 * NetworkStatistics.PingSec; // real seconds left at the chosen rate
+            var rates = TimeWarp.fetch.warpRates;
+            var max = Math.Min(rates.Length - 1, LocalMaxRails);
+            var index = 0;
+            for (var i = max; i > 0; i--)
+            {
+                if (remaining / rates[i] >= margin)
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            if (index == 0)
+            {
+                // A few seconds of game time left: carry on at 1x.
+                _warpToUT = double.NaN;
+                if (_warpToMessage != null) _warpToMessage.duration = 0;
+                if (!Level.IsNormal) SendRequest(WarpLevel.Normal);
+                LunaLog.Log($"[LMP]: [Coop] Warp-to done, {remaining:F1} s of game time to go at 1x");
+                return;
+            }
+
+            if (index != _warpToSentIndex)
+            {
+                _warpToSentIndex = index;
+                SendRequest(WarpLevel.Rails(index));
+            }
+
+            // KSP draws a screen message's text once, so post a fresh one each second.
+            if (Time.realtimeSinceStartup - _warpToMessageTime >= 1f)
+            {
+                _warpToMessageTime = Time.realtimeSinceStartup;
+                if (_warpToMessage != null) _warpToMessage.duration = 0;
+                _warpToMessage = LunaScreenMsg.PostScreenMessage($"Warping ahead: {KSPUtil.PrintTime(remaining, 3, false)} to go", 1.5f, ScreenMessageStyle.LOWER_CENTER);
+            }
+        }
+
+        #endregion
+
+        private WarpLevel _lastRequest = WarpLevel.Normal;
+        private float _lastRequestTime = -10f;
+
+        private void SendRequest(WarpLevel level)
+        {
+            // KSP can ask for the same rate every frame (its own altitude limits); one request per half second is plenty.
+            if (level == _lastRequest && Time.realtimeSinceStartup - _lastRequestTime < 0.5f) return;
+            _lastRequest = level;
+            _lastRequestTime = Time.realtimeSinceStartup;
+            LunaLog.Log($"[LMP]: [Coop] Asking the server for shared warp {level}");
             var msgData = NetworkMain.CliMsgFactory.CreateNewMessageData<WarpSharedRequestMsgData>();
             msgData.PlayerName = SettingsSystem.CurrentSettings.PlayerName;
             msgData.Physics = level.Physics;

@@ -301,6 +301,30 @@ namespace LmpClient.Systems.CoopDev
                     TimeWarp.fetch.Mode = TimeWarp.Modes.LOW;
                     TimeWarp.SetRate(int.Parse(arg), false);
                     return "requested physics " + arg;
+                case "warpkey":
+                    {
+                        // What the warp keys do: TimeWarp's private setRate, one step up or down.
+                        var index = TimeWarp.CurrentRateIndex + (arg == "down" ? -1 : 1);
+                        HarmonyLib.AccessTools.Method(typeof(TimeWarp), "setRate", new[] { typeof(int), typeof(bool), typeof(bool), typeof(bool), typeof(bool) })
+                            .Invoke(TimeWarp.fetch, new object[] { Math.Max(0, index), false, false, true, true });
+                        return "warp key " + (arg == "down" ? "down" : "up");
+                    }
+                case "warpto":
+                    // What "warp to next morning" does, N seconds ahead (or to the next morning with no number).
+                    {
+                        var ahead = string.IsNullOrEmpty(arg) ? 0 : double.Parse(arg, CultureInfo.InvariantCulture);
+                        if (ahead <= 0)
+                        {
+                            var ui = UnityEngine.Object.FindObjectOfType<KSP.UI.UIWarpToNextMorning>();
+                            if (ui == null) return "no warp-to-morning button here";
+                            ui.WarpToMorning();
+                            return "warp to morning pressed";
+                        }
+                        TimeWarp.fetch.WarpTo(Planetarium.GetUniversalTime() + ahead, 8, 1);
+                        return "warping " + arg + " s ahead";
+                    }
+                case "cancelwarpto":
+                    return "cancel " + TimeWarp.fetch.CancelAutoWarp(0);
                 case "latedecouples":
                     VesselDecoupleSys.VesselDecoupleSystem.TestLateSeconds = double.Parse(arg, CultureInfo.InvariantCulture);
                     return "replaying decouples " + arg + " s late";

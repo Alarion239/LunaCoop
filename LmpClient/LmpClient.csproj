@@ -246,6 +246,8 @@
     <Compile Include="Harmony\DefaultDateTimeFormatter_ClampDateInputs.cs" />
     <Compile Include="Harmony\TimeWarp_setMode.cs" />
     <Compile Include="Harmony\TimeWarp_setRate.cs" />
+    <Compile Include="Harmony\TimeWarp_setRateInternal.cs" />
+    <Compile Include="Harmony\TimeWarp_WarpTo.cs" />
     <Compile Include="Harmony\TrackingStationWidget_Update.cs" />
     <Compile Include="Harmony\ModuleWheelDamage_FixedUpdate.cs" />
     <Compile Include="Harmony\VesselLabels_ProcessLabel.cs" />
