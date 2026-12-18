@@ -38,6 +38,20 @@ namespace LmpClient.Systems.Warp
         private float _lastLimitsSendTime;
         private ScreenMessage _message;
 
+        // KSP never changes the warp rate at once: it eases from the old rate to the new one over one second, while
+        // the shared clock switches at once. So every game falls behind the clock while warp speeds up (by about
+        // half a second times the rate change) and gets ahead again while it slows down. That is expected, the same
+        // in every game, and evens out back at 1x. RampLagSec is how far behind the clock this game should be
+        // right now because of it, so the time sync only corrects real drift instead of jerking the clock.
+        private double _rampLag;
+        private double _pendingJumpLag;
+
+        /// <summary>Seconds of game time this game is expected to be behind the shared clock while KSP eases the warp rate.</summary>
+        public double RampLagSec => _rampLag;
+
+        /// <summary>Called when the game time is set straight to the shared clock.</summary>
+        public void ResetRampLag() => _rampLag = 0;
+
         public void Reset()
         {
             ClockLoaded = false;
@@ -49,6 +63,8 @@ namespace LmpClient.Systems.Warp
             _sentReason = null;
             Applying = false;
             _warpToUT = double.NaN;
+            _rampLag = 0;
+            lock (_pendingLock) { _pendingJumpLag = 0; }
         }
 
         /// <summary>Game time the shared clock says we should be at right now.</summary>
@@ -74,6 +90,13 @@ namespace LmpClient.Systems.Warp
             lock (_pendingLock)
             {
                 _pendingCopy = copy;
+                // The new rate counts from the server's moment of the change, a little in the past: the shared
+                // clock jumps by that bit at once, which this game cannot have followed yet.
+                if (ClockLoaded)
+                {
+                    var late = Math.Min(Math.Max(TimeSyncSystem.ServerClockSec - copy.AnchorServerClock, 0), 2);
+                    _pendingJumpLag += (Math.Max(copy.Rate, 1f) - Clock.Rate) * late;
+                }
             }
             // The clock itself can be loaded immediately so time math is right even before the Unity thread runs.
             Clock.Load(copy.BaseOffset, copy.AnchorServerClock, copy.Rate);
@@ -103,11 +126,15 @@ namespace LmpClient.Systems.Warp
         public void Update()
         {
             WarpSharedStateCopy state;
+            double jumpLag;
             lock (_pendingLock)
             {
                 state = _pendingCopy;
                 _pendingCopy = null;
+                jumpLag = _pendingJumpLag;
+                _pendingJumpLag = 0;
             }
+            TrackRampLag(jumpLag);
 
             if (state != null)
                 ApplyState(state);
@@ -149,6 +176,22 @@ namespace LmpClient.Systems.Warp
 
             if (changed)
                 ShowLevelMessage();
+        }
+
+        private void TrackRampLag(double jumpLag)
+        {
+            if (!ClockLoaded || TimeWarp.fetch == null || !HighLogic.LoadedSceneIsGame)
+            {
+                _rampLag = 0;
+                return;
+            }
+            var dt = Time.unscaledDeltaTime;
+            _rampLag += jumpLag + (Clock.Rate - TimeWarp.CurrentRate) * dt;
+            // Back at 1x the two ramps have cancelled out; let what is left go (the time sync handles real drift).
+            if (Level.IsNormal && Math.Abs(TimeWarp.CurrentRate - 1f) < 0.01f)
+                _rampLag *= Math.Exp(-dt);
+            var limit = 2d * Math.Max(Clock.Rate, TimeWarp.CurrentRate);
+            _rampLag = Math.Max(-limit, Math.Min(limit, _rampLag));
         }
 
         private void EnforceLevel()
@@ -413,8 +456,10 @@ namespace LmpClient.Systems.Warp
                 text = string.IsNullOrEmpty(LimitingPlayer) ? $"Shared warp stopped{By(RequestedBy)}" : $"Warp held at 1x by {LimitingPlayer}{Reason()}";
             else
             {
-                var rate = Level.Physics ? TimeWarp.fetch.physicsWarpRates[Math.Min(Level.Index, TimeWarp.fetch.physicsWarpRates.Length - 1)]
-                                         : TimeWarp.fetch.warpRates[Math.Min(Level.Index, TimeWarp.fetch.warpRates.Length - 1)];
+                // Not in a scene with warp yet (joining while the others warp): use the shared clock's rate.
+                var rate = TimeWarp.fetch == null ? Clock.Rate
+                    : Level.Physics ? TimeWarp.fetch.physicsWarpRates[Math.Min(Level.Index, TimeWarp.fetch.physicsWarpRates.Length - 1)]
+                                    : TimeWarp.fetch.warpRates[Math.Min(Level.Index, TimeWarp.fetch.warpRates.Length - 1)];
                 text = $"Shared warp {rate:0.#}x{(Level.Physics ? " (physics)" : string.Empty)}{By(RequestedBy)}";
                 if (!string.IsNullOrEmpty(LimitingPlayer))
                     text += $" - limited by {LimitingPlayer}{Reason()}";

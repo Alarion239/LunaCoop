@@ -310,7 +310,7 @@ namespace LmpClient.Systems.Coop
         private static Snapshot OnPilotsOrbit(Vessel v, CelestialBody body, Snapshot pose, float throttle)
         {
             if (throttle > 0.001f) return pose;
-            if (!CoopOrbitSync.TryOrbitPose(v, body, pose.Ut, pose, out var onOrbit)) return pose;
+            if (v.isEVA || !CoopReplicaSystem.Singleton.TryShownOrbitPose(v, body, pose.Ut, pose, out var onOrbit)) return pose;
             var gap = (onOrbit.Pos - pose.Pos).Length;
             var dv = (onOrbit.Vel - pose.Vel).Length;
             if (gap > 100)
@@ -332,7 +332,7 @@ namespace LmpClient.Systems.Coop
         {
             if (_settleVesselId == Guid.Empty) return;
             var v = FlightGlobals.ActiveVessel;
-            if (v == null || v.id != _settleVesselId || !v.loaded || v.packed ||
+            if (v == null || v.id != _settleVesselId || !v.loaded || v.packed || v.isEVA ||
                 !LockSystem.LockQuery.ControlLockBelongsToPlayer(v.id, Me) ||
                 v.ctrlState.mainThrottle > 0.001f ||
                 Math.Abs(v.ctrlState.X) + Math.Abs(v.ctrlState.Y) + Math.Abs(v.ctrlState.Z) > 0.001f)
@@ -343,10 +343,10 @@ namespace LmpClient.Systems.Coop
 
             _settleSteps++;
             if (_settleSteps != 3 && _settleSteps != 6) return;
-            if (CoopOrbitSync.MatchOrbit(v, out var posError, out var velError))
-                LunaLog.Log($"[Coop] Matched the previous pilot's orbit after the take-over (pass {_settleSteps / 3}: {posError:F2} m, {velError:F4} m/s)");
+            if (CoopOrbitSync.MatchOrbit(v, out var posError, out var velError, out var phase))
+                LunaLog.Log($"[Coop] Matched the previous pilot's orbit after the take-over (pass {_settleSteps / 3}: {posError:F2} m, {velError:F4} m/s, {phase * 1000:F0} ms along the track left as is)");
             else
-                LunaLog.Log($"[Coop] Did not match the previous pilot's orbit after the take-over (pass {_settleSteps / 3}: {posError:F2} m, {velError:F4} m/s)");
+                LunaLog.Log($"[Coop] Did not match the previous pilot's orbit after the take-over (pass {_settleSteps / 3}: {posError:F2} m, {velError:F4} m/s, {phase * 1000:F0} ms along the track)");
             if (_settleSteps >= 6) _settleVesselId = Guid.Empty;
         }
 

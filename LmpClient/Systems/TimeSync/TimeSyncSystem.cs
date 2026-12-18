@@ -49,6 +49,12 @@ namespace LmpClient.Systems.TimeSync
         /// </summary>
         public static double CurrentErrorSec => UniversalTime - WarpSystem.Singleton.CurrentSubspaceTime;
 
+        /// <summary>
+        /// LunaCoop: the error the shared clock should correct: <see cref="CurrentErrorSec"/> without the part that only
+        /// comes from KSP easing the warp rate (see <see cref="SharedWarpController.RampLagSec"/>).
+        /// </summary>
+        public static double SharedErrorSec => CurrentErrorSec + WarpSystem.Singleton.Shared.RampLagSec;
+
         #endregion
 
         #region Constants
@@ -151,13 +157,15 @@ namespace LmpClient.Systems.TimeSync
         {
             Profiler.BeginSample(nameof(CheckGameTime));
 
-            if (Enabled && SharedWarpController.Active && CanSyncTime && TimeWarp.fetch != null && Math.Abs(TimeWarp.CurrentRate - 1f) > 0.01f)
+            //LunaCoop: also when the shared warp has started but KSP has not begun easing into it yet.
+            if (Enabled && SharedWarpController.Active && CanSyncTime && TimeWarp.fetch != null &&
+                (Math.Abs(TimeWarp.CurrentRate - 1f) > 0.01f || !WarpSystem.Singleton.Shared.Level.IsNormal))
             {
                 //LunaCoop: while the shared warp runs, KSP advances time itself. Only correct real drift,
                 //never touch Time.timeScale (physics warp uses it).
                 if (WarpSystem.Singleton.Shared.ClockLoaded)
                 {
-                    var errorSec = CurrentErrorSec;
+                    var errorSec = SharedErrorSec;
                     var tolerance = Math.Max(1d, 0.1d * TimeWarp.CurrentRate);
                     if (Math.Abs(errorSec) > tolerance)
                         SetGameTime(WarpSystem.Singleton.CurrentSubspaceTime);
@@ -166,7 +174,8 @@ namespace LmpClient.Systems.TimeSync
             else if (Enabled && !CurrentlyWarping && CanSyncTime && !WarpSystem.Singleton.WaitingSubspaceIdFromServer)
             {
                 var targetTime = WarpSystem.Singleton.CurrentSubspaceTime;
-                var currentError = TimeUtil.SecondsToMilliseconds(CurrentErrorSec);
+                var errorSec = SharedWarpController.Active ? SharedErrorSec : CurrentErrorSec;
+                var currentError = TimeUtil.SecondsToMilliseconds(errorSec);
 
                 if (Math.Abs(currentError) < MinPhysicsClockMsError)
                 {
@@ -185,7 +194,7 @@ namespace LmpClient.Systems.TimeSync
                 else if (Math.Abs(currentError) > MinPhysicsClockMsError && Math.Abs(currentError) < MaxPhysicsClockMsError)
                 {
                     //Time error is not so big so we can fix it adjusting the physics time
-                    SkewClock();
+                    SkewClock(errorSec);
                 }
                 else if (Math.Abs(currentError) > MaxPhysicsClockMsError)
                 {
@@ -252,6 +261,7 @@ namespace LmpClient.Systems.TimeSync
             }
 
             Planetarium.SetUniversalTime(targetTick);
+            if (SharedWarpController.Active) WarpSystem.Singleton.Shared.ResetRampLag();
         }
 
         #endregion
@@ -276,9 +286,9 @@ namespace LmpClient.Systems.TimeSync
             return false;
         }
 
-        private static void SkewClock()
+        private static void SkewClock(double errorSec)
         {
-            var timeWarpRate = (float)Math.Pow(2, -CurrentErrorSec);
+            var timeWarpRate = (float)Math.Pow(2, -errorSec);
 
             //Set the physics warp rate between the max and min allowed
             Time.timeScale = Mathf.Clamp(timeWarpRate, MinPhysicsClockRate, MaxPhysicsClockRate);

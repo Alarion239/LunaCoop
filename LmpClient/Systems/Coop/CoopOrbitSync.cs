@@ -151,39 +151,50 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
-        /// Moves a vessel this game now flies onto the previous pilot's orbit: compares the orbit KSP works out from
-        /// its rigidbodies with the pilot's at the same moment and shifts every part by the difference in position
-        /// and velocity. Measuring KSP's own result (not predicting it) cancels any timing offset of the take-over.
+        /// Puts a vessel this game now flies onto the previous pilot's orbit: compares the orbit KSP works out from
+        /// its rigidbodies with the pilot's and corrects the difference. Measuring KSP's own result (not predicting
+        /// it) cancels any timing offset of the take-over.
+        /// Only the orbit's shape matters (where it goes, the periapsis at an encounter), not being a few metres
+        /// further along it: compare with the pilot's orbit at the moment that lines up best along the track, so
+        /// the ship is never moved forward or back along its path (tonight that was a visible 28 m jump).
+        /// Moves only the parts with their own rigidbody: the small parts without one (solar panels, batteries)
+        /// hang on their parent part and move with it; moving them as well threw them off the ship.
         /// Returns false (and changes nothing) when no orbit is known or the difference is too large to be one.
         /// </summary>
-        public static bool MatchOrbit(Vessel v, out double posError, out double velError)
+        public static bool MatchOrbit(Vessel v, out double posError, out double velError, out double phaseSec)
         {
-            posError = velError = double.NaN;
-            if (v == null || !v.loaded || v.packed || v.orbit == null || v.mainBody == null) return false;
+            posError = velError = phaseSec = double.NaN;
+            if (v == null || !v.loaded || v.packed || v.isEVA || v.orbit == null || v.mainBody == null) return false;
             if (!TryGetOrbit(v.id, v.mainBody, out var target)) return false;
 
             var ut = Planetarium.GetUniversalTime();
-            var dPos = (target.getRelativePositionAtUT(ut) - v.orbit.getRelativePositionAtUT(ut)).xzy;
-            var dVel = (target.getOrbitalVelocityAtUT(ut) - v.orbit.getOrbitalVelocityAtUT(ut)).xzy;
+            var ownPos = v.orbit.getRelativePositionAtUT(ut);
+            var ownVel = v.orbit.getOrbitalVelocityAtUT(ut);
+            var speedSq = ownVel.sqrMagnitude;
+            if (double.IsNaN(speedSq) || speedSq < 1) return false;
+            var phase = -Vector3d.Dot(target.getRelativePositionAtUT(ut) - ownPos, ownVel) / speedSq;
+            if (double.IsNaN(phase) || Math.Abs(phase) > 0.5) return false;
+
+            var dPos = (target.getRelativePositionAtUT(ut + phase) - ownPos).xzy;
+            var dVel = (target.getOrbitalVelocityAtUT(ut + phase) - ownVel).xzy;
             posError = dPos.magnitude;
             velError = dVel.magnitude;
-            if (double.IsNaN(posError) || double.IsNaN(velError) || posError > 50 || velError > 0.5) return false;
+            phaseSec = phase;
+            if (double.IsNaN(posError) || double.IsNaN(velError) || posError > 20 || velError > 0.5) return false;
 
             var shift = (Vector3)dPos;
             var push = (Vector3)dVel;
             for (var i = 0; i < v.parts.Count; i++)
             {
                 var part = v.parts[i];
-                if (part == null) continue;
-                if (part.rb != null)
+                if (part == null || part.rb == null) continue;
+                if (part.physicalSignificance == Part.PhysicalSignificance.FULL)
                 {
                     part.rb.position += shift;
-                    part.rb.velocity += push;
+                    part.partTransform.position += shift;
                 }
-                part.partTransform.position += shift;
+                part.rb.velocity += push;
             }
-            v.orbit.SetOrbit(target.inclination, target.eccentricity, target.semiMajorAxis, target.LAN,
-                target.argumentOfPeriapsis, target.meanAnomalyAtEpoch, target.epoch, target.referenceBody);
             return true;
         }
 

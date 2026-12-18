@@ -70,6 +70,15 @@ namespace LmpClient.Systems.Coop
             /// <summary>Diagnostics: samples that arrived after a newer one (reordered by the network).</summary>
             public int LateInserts;
             public int LastInsertFrame = -1;
+            /// <summary>
+            /// Where the pilot's ship really is relative to the position its orbit gives (body-fixed, averaged over
+            /// about a second). KSP files a ship's orbit one physics step off its rigidbodies, so the two differ by a
+            /// steady ~28 m at 1400 m/s; adding this keeps a ship placed on the orbit exactly where the pilot has it.
+            /// </summary>
+            public Vec3d OrbitOffsetPos;
+            public Vec3d OrbitOffsetVel;
+            public bool HasOrbitOffset;
+            public float OrbitOffsetRealtime;
             public FlightInputCallback FlyByWire;
             public Vessel FlyByWireVessel;
         }
@@ -347,10 +356,15 @@ namespace LmpClient.Systems.Coop
                     // so place it there rather than guessing ahead between samples (that shook it by up to 3 m).
                     var drifting = coasting && AboveAtmosphere(vessel) &&
                                    (r.Cockpit == null || Math.Abs(r.Cockpit.X) + Math.Abs(r.Cockpit.Y) + Math.Abs(r.Cockpit.Z) < 0.001f);
-                    if (coasting && (kind == SampleKind.Held || vessel.packed || drifting) &&
+                    if (coasting && !vessel.isEVA && (kind == SampleKind.Held || vessel.packed || drifting) &&
                         CoopOrbitSync.TryOrbitPose(vessel, body, Planetarium.GetUniversalTime(), pose, out var onOrbit))
                     {
+                        if (!vessel.packed) AnchorOnStream(r, kind, pose, ref onOrbit);
                         pose = onOrbit;
+                    }
+                    else
+                    {
+                        r.HasOrbitOffset = false;
                     }
                     var streamed = pose;
                     Smooth(r, ref pose);
@@ -394,6 +408,52 @@ namespace LmpClient.Systems.Coop
             }
         }
 
+        /// <summary>
+        /// Moves a pose taken from the pilot's orbit by the averaged gap between the orbit and the stream, so it is
+        /// where the pilot's ship is rather than a physics step along the track. While the stream is paused (Held)
+        /// the last gap is kept.
+        /// </summary>
+        private static void AnchorOnStream(Replica r, SampleKind kind, Snapshot streamPose, ref Snapshot onOrbit)
+        {
+            var now = Time.realtimeSinceStartup;
+            if (kind != SampleKind.Held)
+            {
+                var dPos = streamPose.Pos - onOrbit.Pos;
+                var dVel = streamPose.Vel - onOrbit.Vel;
+                if (!r.HasOrbitOffset || (dPos - r.OrbitOffsetPos).Length > 200)
+                {
+                    r.OrbitOffsetPos = dPos;
+                    r.OrbitOffsetVel = dVel;
+                    r.HasOrbitOffset = true;
+                }
+                else
+                {
+                    var a = 1 - Math.Exp(-Math.Max(now - r.OrbitOffsetRealtime, 0) / 1.0);
+                    r.OrbitOffsetPos = r.OrbitOffsetPos + (dPos - r.OrbitOffsetPos) * a;
+                    r.OrbitOffsetVel = r.OrbitOffsetVel + (dVel - r.OrbitOffsetVel) * a;
+                }
+                r.OrbitOffsetRealtime = now;
+            }
+            if (!r.HasOrbitOffset) return;
+            onOrbit.Pos = onOrbit.Pos + r.OrbitOffsetPos;
+            onOrbit.Vel = onOrbit.Vel + r.OrbitOffsetVel;
+        }
+
+        /// <summary>
+        /// The pose on the pilot's orbit where this game shows the ship (with the gap to the stream it keeps), for
+        /// taking the controls without a jump. False if no recent orbit or no measured gap is known.
+        /// </summary>
+        public bool TryShownOrbitPose(Vessel vessel, CelestialBody body, double ut, Snapshot attitude, out Snapshot pose)
+        {
+            pose = attitude;
+            // Without a measured gap the bare orbit is a physics step along the track from the ship: keep the pose.
+            if (!Replicas.TryGetValue(vessel.id, out var r) || !r.HasOrbitOffset) return false;
+            if (!CoopOrbitSync.TryOrbitPose(vessel, body, ut, attitude, out pose)) return false;
+            pose.Pos = pose.Pos + r.OrbitOffsetPos;
+            pose.Vel = pose.Vel + r.OrbitOffsetVel;
+            return true;
+        }
+
         private static bool AboveAtmosphere(Vessel v) =>
             v.mainBody != null && (!v.mainBody.atmosphere || v.altitude > v.mainBody.atmosphereDepth);
 
@@ -429,6 +489,7 @@ namespace LmpClient.Systems.Coop
         private void BeginBlend(Replica r, Vessel vessel)
         {
             r.BlendStartRealtime = -1f;
+            r.HasOrbitOffset = false;
             if (vessel.packed || vessel.mainBody.flightGlobalsIndex != r.BodyIndex) return;
             if (!TryGetPresentPose(r, out var target, out var kind)) return;
             var current = CoopFrames.Capture(vessel, target.Ut);
