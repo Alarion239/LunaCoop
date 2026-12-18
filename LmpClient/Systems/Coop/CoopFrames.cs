@@ -206,21 +206,58 @@ namespace LmpClient.Systems.Coop
 
         /// <summary>
         /// The pose to give a vessel's rigidbodies inside a physics step so that the step's own simulation carries it
-        /// to <paramref name="pose"/>. The game clock and the planets have already moved on to the end of the step;
-        /// what is left is the rigidbodies' own motion, which is the surface velocity minus Krakensbane's frame
-        /// velocity (above 5 m/s KSP keeps the active vessel nearly still and moves the world instead).
+        /// to <paramref name="pose"/> (see <see cref="PhysicsStep"/>).
         /// </summary>
         public static Snapshot BeforePhysicsStep(CelestialBody body, Snapshot pose, double dt) =>
             BeforePhysicsStep(body, pose, dt, Vec3d.Zero);
 
         /// <param name="extra">What besides gravity accelerates the vessel (see <see cref="Ballistic.ExtraAcceleration"/>).</param>
         public static Snapshot BeforePhysicsStep(CelestialBody body, Snapshot pose, double dt, Vec3d extra)
+            => PhysicsStep.Before(pose, dt, body.gravParameter, CoopReplicaSystem.BodySpin(body), extra, FrameShift(body), body.inverseRotation);
+
+        /// <summary>
+        /// Where the physics step in progress takes a vessel whose rigidbodies were captured inside it as
+        /// <paramref name="captured"/> (see <see cref="PhysicsStep"/>).
+        /// </summary>
+        public static Snapshot AfterPhysicsStep(CelestialBody body, Snapshot captured, double dt) =>
+            PhysicsStep.After(captured, dt, CoopReplicaSystem.BodySpin(body), FrameShift(body), body.inverseRotation);
+
+        /// <summary>
+        /// KSP starts or stops turning the world with the planet (at 100 km over Kerbin) in the middle of a physics
+        /// step: the planet has made the step the old way, the rigidbodies get the velocities for the new way and make
+        /// it after. Over that one step the ship is off its orbit by what the surface turns (4 m at 100 km): too little
+        /// if the world now turns, too much if it no longer does. Alone nobody can tell, everything near shifts alike;
+        /// but in co-op a ship close by may be simulated in the other game, which switches at another moment. This
+        /// gives each ship the step it should have made. (Ships drawn from the stream are placed after this.)
+        /// </summary>
+        public static void CompleteFrameSwitch(GameEvents.HostTargetAction<CelestialBody, bool> change)
         {
-            // One step back along the vessel's real path (gravity and the body's rotation included), not a straight line.
-            var back = Ballistic.Predict(pose, pose.Ut - dt, body.gravParameter, CoopReplicaSystem.BodySpin(body), extra);
-            back.Pos = back.Pos + FromD(WorldToBodyDir(body, Krakensbane.GetFrameVelocity())) * dt;
-            return back;
+            // Outside a physics step (a ship placed into an orbit) nothing is half done.
+            if (!CoopReplicaSystem.CoopActive || !Time.inFixedTimeStep) return;
+            var body = change.host;
+            var worldTurns = change.target;
+            foreach (var vessel in FlightGlobals.VesselsLoaded)
+            {
+                if (vessel == null || vessel.packed || vessel.mainBody != body) continue;
+                var surface = (Vector3)(body.getRFrmVel(vessel.CoMD) * TimeWarp.fixedDeltaTime);
+                Shift(vessel, worldTurns ? surface : -surface);
+                LunaLog.Log($"[Coop] KSP's world {(worldTurns ? "now turns" : "no longer turns")} with {body.bodyName}: kept {vessel.vesselName} on its orbit ({surface.magnitude:F2} m)");
+            }
         }
+
+        /// <summary>Moves a loaded, unpacked vessel's rigidbodies, all alike.</summary>
+        public static void Shift(Vessel vessel, Vector3 shift)
+        {
+            for (var i = 0; i < vessel.parts.Count; i++)
+            {
+                var part = vessel.parts[i];
+                if (part == null || part.rb == null || part.physicalSignificance != Part.PhysicalSignificance.FULL) continue;
+                part.rb.position += shift;
+                part.partTransform.position += shift;
+            }
+        }
+
+        private static Vec3d FrameShift(CelestialBody body) => FromD(WorldToBodyDir(body, Krakensbane.GetFrameVelocity()));
 
         /// <summary>
         /// Places every part of a loaded vessel at the given body-fixed pose (its root's), bent the way the game that

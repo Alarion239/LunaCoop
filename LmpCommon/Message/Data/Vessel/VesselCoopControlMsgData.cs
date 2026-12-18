@@ -11,7 +11,12 @@ namespace LmpCommon.Message.Data.Vessel
         /// <summary>The pilot hands control over; carries the final motion snapshot.</summary>
         Release = 1,
         /// <summary>The game that simulated the pilot's vessel while its own vessel touched it has let go: the pilot's game simulates it again.</summary>
-        Return = 2
+        Return = 2,
+        /// <summary>
+        /// The simulating game hands the controls over and keeps simulating the vessel: its own vessel touches it. The
+        /// new pilot takes the control lock only; the simulation comes to it with <see cref="Return"/>.
+        /// </summary>
+        ReleaseKeepingSimulation = 3
     }
 
     /// <summary>LunaCoop: take/release control of a shared vessel. Reliable and ordered.</summary>

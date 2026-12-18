@@ -183,17 +183,43 @@ namespace LmpClient.Systems.Coop
             return box.Intersects(b.Bounds);
         }
 
+        private static readonly Collider[] Hits = new Collider[256];
+
         /// <summary>
-        /// The two loaded vessels' collider boxes, as measured in this physics step's <see cref="Tick"/>, come within
-        /// <paramref name="margin"/> metres of each other.
+        /// A part of <paramref name="b"/> comes within about <paramref name="margin"/> metres of one of
+        /// <paramref name="a"/>'s colliders: each of a's colliders, grown by the margin, tested against b's actual
+        /// collider shapes. (The vessels' boxes, as measured in this physics step's <see cref="Tick"/>, only rule
+        /// out pairs that are far apart: a rocket's box spans its launch clamps, and a kerbal standing metres from
+        /// the rocket is inside it.)
         /// </summary>
-        public static bool Within(Vessel a, Vessel b, float margin)
+        public static bool Within(Vessel a, Vessel b, float margin) => Nearest(a, b, margin, out _, out _);
+
+        /// <summary><see cref="Within"/>, naming the first of a's colliders found near one of b's.</summary>
+        public static bool Nearest(Vessel a, Vessel b, float margin, out Collider ours, out Collider theirs)
         {
+            ours = theirs = null;
             if (a == null || b == null || !Shapes.TryGetValue(a.id, out var sa) || !Shapes.TryGetValue(b.id, out var sb)) return false;
             if (!sa.HasBounds || !sb.HasBounds || !ReferenceEquals(sa.Vessel, a) || !ReferenceEquals(sb.Vessel, b)) return false;
             var box = sa.Bounds;
             box.Expand(2 * margin);
-            return box.Intersects(sb.Bounds);
+            if (!box.Intersects(sb.Bounds)) return false;
+
+            var grow = new Vector3(margin, margin, margin);
+            foreach (var c in sa.Colliders)
+            {
+                if (c == null || !c.enabled || !c.gameObject.activeInHierarchy) continue;
+                var cb = c.bounds;
+                var n = Physics.OverlapBoxNonAlloc(cb.center, cb.extents + grow, Hits, Quaternion.identity, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+                for (var i = 0; i < n; i++)
+                {
+                    var owner = FlightGlobals.GetPartUpwardsCached(Hits[i].gameObject);
+                    if (owner == null || owner.vessel != b) continue;
+                    ours = c;
+                    theirs = Hits[i];
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>The vessel's colliders (rebuilt when its parts change), their box, and its reach in one step.</summary>

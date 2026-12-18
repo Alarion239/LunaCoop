@@ -14,6 +14,7 @@ using LmpClient.Systems.VesselSwitcherSys;
 using LmpClient.Systems.Warp;
 using LmpClient.Utilities;
 using LmpClient.VesselUtilities;
+using LmpCommon.Coop;
 using LmpCommon.Enums;
 using UnityEngine;
 
@@ -37,6 +38,53 @@ namespace LmpClient.Systems.CoopDev
         }
 
         internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva,apA,peA,asleep,kinematic,otherContacts";
+
+        /// <summary>
+        /// Harness "stepcheck": checks <see cref="Coop.CoopFrames.BeforePhysicsStep(CelestialBody,Snapshot,double)"/>
+        /// against KSP's own physics. For a coasting vessel this game flies: where its root is when the replay places
+        /// drawn ships (just before the simulation), and where the simulation then takes it. Working back from the
+        /// second must give the first.
+        /// </summary>
+        private static System.Collections.IEnumerator StepCheck(int steps)
+        {
+            var captured = false;
+            var pre = default(Snapshot);
+            TimingManager.UpdateAction before = () =>
+            {
+                var a = FlightGlobals.ActiveVessel;
+                if (a == null || a.packed || a.rootPart?.rb == null) return;
+                pre = Coop.CoopFrames.Capture(a, Planetarium.GetUniversalTime());
+                pre.Pos = Coop.CoopFrames.FromD(Coop.CoopFrames.WorldToBodyPos(a.mainBody, a.rootPart.rb.position));
+                captured = true;
+            };
+            TimingManager.FixedUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, before);
+            double worst = 0, sum = 0, rot = 0;
+            var n = 0;
+            var last = Vec3d.Zero;
+            var wait = new WaitForFixedUpdate();
+            for (var i = 0; i < steps; i++)
+            {
+                captured = false;
+                yield return wait;
+                var v = FlightGlobals.ActiveVessel;
+                if (!captured || v == null || v.packed || v.rootPart?.rb == null) continue;
+                var post = Coop.CoopFrames.Capture(v, pre.Ut);
+                post.Pos = Coop.CoopFrames.FromD(Coop.CoopFrames.WorldToBodyPos(v.mainBody, v.rootPart.rb.position));
+                var back = Coop.CoopFrames.BeforePhysicsStep(v.mainBody, post, TimeWarp.fixedDeltaTime);
+                last = back.Pos - pre.Pos;
+                worst = Math.Max(worst, last.Length);
+                sum += last.Length;
+                var dq = (back.Rot * pre.Rot.Conjugate).Normalized;
+                rot = Math.Max(rot, 2 * Math.Sqrt(dq.X * dq.X + dq.Y * dq.Y + dq.Z * dq.Z));
+                n++;
+            }
+            TimingManager.FixedUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, before);
+            var av = FlightGlobals.ActiveVessel;
+            var b = av.mainBody;
+            Log($"stepcheck {b.bodyName} alt={av.altitude:F0} inverseRotation={b.inverseRotation}: {n} steps, placed off by mean {sum / Math.Max(1, n) * 100:F2} cm, " +
+                $"worst {worst * 100:F2} cm, last ({last.X:F3}, {last.Y:F3}, {last.Z:F3}) m, turned off by up to {rot * 57.2958:F5} deg; " +
+                $"frame velocity {Coop.CoopFrames.FrameVelocity(b, av.CoMD).magnitude:F1} m/s, krakensbane {Krakensbane.GetFrameVelocity().magnitude:F1} m/s");
+        }
 
         private static int _watchSteps;
         private static Vessel _watchVessel;
@@ -304,6 +352,8 @@ namespace LmpClient.Systems.CoopDev
                     NetworkConnection.Disconnect("coop-dev disconnect");
                     return "ok";
                 case "scene":
+                    // As the pause menu does: without it KSP goes back to its vessels as they were at launch.
+                    if (HighLogic.LoadedSceneIsFlight) GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
                     switch (arg)
                     {
                         case "spacecenter": HighLogic.LoadScene(GameScenes.SPACECENTER); break;
@@ -535,6 +585,32 @@ namespace LmpClient.Systems.CoopDev
                 case "rcs":
                     vessel.ActionGroups.SetGroup(KSPActionGroup.RCS, arg == "on");
                     return "rcs " + arg;
+                case "stepcheck":
+                    MainSystem.Singleton.StartCoroutine(StepCheck(string.IsNullOrEmpty(arg) ? 100 : int.Parse(arg, CultureInfo.InvariantCulture)));
+                    return "checking";
+                case "rendezvous":
+                    {
+                        // rendezvous <vesselId> <metres>: put the active vessel that far from the target, same orbit
+                        // and velocity, offset away from the planet (stays put relative to it for a while).
+                        var a = arg.Split(' ');
+                        var target = FlightGlobals.FindVessel(new Guid(a[0]));
+                        if (target == null) return "no such vessel";
+                        var up = (target.CoMD - target.mainBody.position).normalized;
+                        FlightGlobals.fetch.SetShipOrbitRendezvous(target, up * double.Parse(a[1], CultureInfo.InvariantCulture), Vector3d.zero);
+                        return "placed by " + target.vesselName;
+                    }
+                case "approach":
+                    {
+                        // approach <vesselId> <m/s>: instant velocity change of the active vessel toward the target.
+                        var a = arg.Split(' ');
+                        var target = FlightGlobals.FindVessel(new Guid(a[0]));
+                        if (target == null || vessel == null) return "no such vessel";
+                        var dir = ((Vector3)(target.CoMD - vessel.CoMD)).normalized;
+                        var dv = dir * float.Parse(a[1], CultureInfo.InvariantCulture);
+                        foreach (var part in vessel.parts)
+                            if (part.rb != null) part.rb.AddForce(dv, ForceMode.VelocityChange);
+                        return $"approaching {target.vesselName} from {(target.CoMD - vessel.CoMD).magnitude:F1} m";
+                    }
                 case "setorbit":
                     {
                         // setorbit <body> <altitude km>

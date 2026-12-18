@@ -116,8 +116,14 @@ namespace LmpClient.Systems.VesselLockSys
                         //LunaCoop: take the update lock at once (it is forced anyway): until the server echoed it back this
                         //player had the controls of a vessel another game simulated, which co-op uses for one game
                         //simulating both of two touching vessels (CoopHold)
-                        LockSystem.Singleton.AcquireUpdateLock(lockDefinition.VesselId, true, true);
-                        LockSystem.Singleton.AcquireUnloadedUpdateLock(lockDefinition.VesselId, true);
+                        //LunaCoop: unless the other game keeps simulating it while its vessel touches it (CoopHold), or
+                        //another game simulates it and is asked first (it may keep it, the same as at a take-over)
+                        if (!Coop.CoopHold.SimulationKeptElsewhere(lockDefinition.VesselId) &&
+                            !Coop.CoopControlSystem.Singleton.AskForSimulation(lockDefinition.VesselId))
+                        {
+                            LockSystem.Singleton.AcquireUpdateLock(lockDefinition.VesselId, true, true);
+                            LockSystem.Singleton.AcquireUnloadedUpdateLock(lockDefinition.VesselId, true);
+                        }
                         LockSystem.Singleton.AcquireKerbalLock(lockDefinition.VesselId, true);
 
                         //As we got the lock of that vessel, remove its FS and position updates
@@ -132,6 +138,12 @@ namespace LmpClient.Systems.VesselLockSys
                         {
                             System.StartSpectating(lockDefinition.VesselId);
                         }
+
+                        //LunaCoop: the update lock moves when the new pilot takes it, and only then. The new pilot asks this
+                        //game first, which may keep simulating the vessel (CoopHold); dropping the lock here, ahead of the
+                        //server, left this game's lock list saying nobody simulates a vessel it still simulated.
+                        if (Coop.CoopReplicaSystem.CoopActive)
+                            break;
 
                         //If some other player got the control lock release the update lock in case we have it
                         if (LockSystem.LockQuery.UpdateLockBelongsToPlayer(lockDefinition.VesselId, SettingsSystem.CurrentSettings.PlayerName))

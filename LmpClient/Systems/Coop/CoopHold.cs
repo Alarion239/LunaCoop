@@ -49,7 +49,40 @@ namespace LmpClient.Systems.Coop
             LockSystem.LockQuery.ControlLockBelongsToPlayer(vesselId, Me) &&
             LockSystem.LockQuery.UpdateLockExists(vesselId) && !LockSystem.LockQuery.UpdateLockBelongsToPlayer(vesselId, Me);
 
-        public static void Reset() => Holds.Clear();
+        private static readonly HashSet<Guid> KeptElsewhere = new HashSet<Guid>();
+
+        public static void Reset()
+        {
+            Holds.Clear();
+            KeptElsewhere.Clear();
+        }
+
+        /// <summary>
+        /// Handing the controls of <paramref name="v"/> (a vessel this game simulates) to another player: whether this
+        /// game keeps simulating it, because this player's own vessel touches it and would hold it by the rule. Then
+        /// the controls change hands and the simulation does not move at all; deciding it here, in the game that
+        /// simulates the vessel, is what keeps the two games from passing it there and back.
+        /// </summary>
+        public static bool KeepsWhenHandingOver(Vessel v)
+        {
+            var mine = FlightGlobals.ActiveVessel;
+            if (v == null || mine == null || mine == v || !mine.loaded || !CoopReplicaSystem.CoopActive) return false;
+            if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, Me) || !LockSystem.LockQuery.ControlLockBelongsToPlayer(mine.id, Me) ||
+                !LockSystem.LockQuery.UpdateLockBelongsToPlayer(mine.id, Me)) return false;
+            if (!Wants(v, mine, HoldRule.TakeWithin)) return false;
+            Holds[v.id] = new Hold { Toucher = mine.id, Tracker = new HoldTracker(true) };
+            LunaLog.Log($"[Coop] {mine.vesselName} is touching {v.vesselName}: handing over its controls and simulating it here until they are apart");
+            return true;
+        }
+
+        /// <summary>The other game handed us the controls of the vessel and keeps simulating it (its vessel touches it).</summary>
+        public static void ControlsCameWithoutSimulation(Guid vesselId) => KeptElsewhere.Add(vesselId);
+
+        /// <summary>
+        /// We fly the vessel and the other game keeps simulating it until it lets go: LMP must not take its simulation
+        /// with the controls.
+        /// </summary>
+        public static bool SimulationKeptElsewhere(Guid vesselId) => KeptElsewhere.Contains(vesselId);
 
         static CoopHold()
         {
@@ -71,6 +104,16 @@ namespace LmpClient.Systems.Coop
                               $"lights {v.ActionGroups[KSPActionGroup.Light]}, tracked {Holds.ContainsKey(v.id)}");
                 else if (PilotedHereSimulatedElsewhere(v.id))
                     lines.Add($"{v.vesselName}: flown here, simulated in {LockSystem.LockQuery.GetUpdateLockOwner(v.id)}'s game");
+            }
+            foreach (var kv in Holds)
+            {
+                var v = FlightGlobals.FindVessel(kv.Key);
+                var toucher = FlightGlobals.FindVessel(kv.Value.Toucher);
+                if (v == null || toucher == null) continue;
+                lines.Add(CoopReplicaContacts.Nearest(toucher, v, HoldRule.KeepWithin, out var ours, out var theirs)
+                    ? $"near: {toucher.vesselName}'s {ours.name} (size {ours.bounds.size}) within {HoldRule.KeepWithin} m of {v.vesselName}'s " +
+                      $"{FlightGlobals.GetPartUpwardsCached(theirs.gameObject)?.partInfo?.title} {theirs.name}, centres {(ours.bounds.center - theirs.bounds.center).magnitude:F1} m apart"
+                    : $"{toucher.vesselName} is not within {HoldRule.KeepWithin} m of {v.vesselName}");
             }
             result = lines.Count == 0 ? "no holds" : string.Join(" | ", lines.ToArray());
             return true;
@@ -98,14 +141,6 @@ namespace LmpClient.Systems.Coop
                     continue;
                 }
 
-                if (!known && SimulatesForPilot(v.id))
-                {
-                    // Simulated here for its pilot with no hold behind it (a give-back the pilot's game did not act on,
-                    // or one this game forgot across a reload): the same rule applies, kept while touching, else given back.
-                    Holds[v.id] = hold = new Hold { Toucher = canHold ? mine.id : Guid.Empty, Tracker = new HoldTracker(true) };
-                    known = true;
-                }
-
                 var near = canHold && (!known || hold.Toucher == mine.id) && Wants(v, mine, known ? HoldRule.KeepWithin : HoldRule.TakeWithin);
                 if (!known)
                 {
@@ -125,6 +160,17 @@ namespace LmpClient.Systems.Coop
                         Holds.Remove(v.id);
                         break;
                 }
+            }
+
+            if (KeptElsewhere.Count > 0)
+            {
+                // The other game kept simulating a vessel whose controls it gave us; that ends when the simulation
+                // comes to this game (it let go) or the controls leave us.
+                Dropped.Clear();
+                foreach (var id in KeptElsewhere)
+                    if (!LockSystem.LockQuery.ControlLockBelongsToPlayer(id, me) || LockSystem.LockQuery.UpdateLockBelongsToPlayer(id, me))
+                        Dropped.Add(id);
+                foreach (var id in Dropped) KeptElsewhere.Remove(id);
             }
 
             if (Holds.Count == 0) return;

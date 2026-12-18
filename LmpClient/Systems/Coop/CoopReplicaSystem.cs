@@ -121,6 +121,7 @@ namespace LmpClient.Systems.Coop
         {
             base.OnEnabled();
             TimingManager.FixedUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, FixedDrive);
+            GameEvents.onRotatingFrameTransition.Add(FrameSwitched);
             TimingManager.LateUpdateAdd(TimingManager.TimingStage.ObscenelyEarly, LateDrive);
             TimingManager.LateUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, SendStreams);
             SetupRoutine(new RoutineDefinition(0, RoutineExecution.Update, Drain));
@@ -132,6 +133,7 @@ namespace LmpClient.Systems.Coop
         {
             base.OnDisabled();
             TimingManager.FixedUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, FixedDrive);
+            GameEvents.onRotatingFrameTransition.Remove(FrameSwitched);
             TimingManager.LateUpdateRemove(TimingManager.TimingStage.ObscenelyEarly, LateDrive);
             TimingManager.LateUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, SendStreams);
             foreach (var r in Replicas.Values)
@@ -424,7 +426,9 @@ namespace LmpClient.Systems.Coop
         private static void UpdateSimulatedElsewhereLock()
         {
             var v = FlightGlobals.ActiveVessel;
-            SetSimulatedElsewhereLock(CoopActive && HighLogic.LoadedSceneIsFlight && v != null && CoopHold.PilotedHereSimulatedElsewhere(v.id) ? v : null);
+            // Not while the controls are still being handed over: the simulating game has yet to say whether it keeps it.
+            SetSimulatedElsewhereLock(CoopActive && HighLogic.LoadedSceneIsFlight && v != null && !CoopControlSystem.Singleton.TakePending &&
+                                      CoopHold.PilotedHereSimulatedElsewhere(v.id) ? v : null);
         }
 
         private static void SetSimulatedElsewhereLock(Vessel v)
@@ -576,6 +580,9 @@ namespace LmpClient.Systems.Coop
 
         private void LateDrive() => Drive(false);
 
+        // KSP's events need a handler that belongs to an object, not a static one.
+        private void FrameSwitched(GameEvents.HostTargetAction<CelestialBody, bool> change) => CoopFrames.CompleteFrameSwitch(change);
+
         /// <summary>
         /// A vessel this game was drawing and now flies: inside the physics step, put its rigidbodies once more exactly
         /// where the replay puts them, with the replay's velocities, so that its own physics continues the motion with
@@ -590,7 +597,7 @@ namespace LmpClient.Systems.Coop
             if (r.BodyIndex < 0 || r.BodyIndex >= FlightGlobals.Bodies.Count || !TryGetPresentPose(r, out var pose, out var kind)) return;
             var body = FlightGlobals.Bodies[r.BodyIndex];
             ApplyBlend(r, ref pose);
-            var before = CoopFrames.Capture(v, pose.Ut);
+            var before = CoopFrames.AfterPhysicsStep(body, CoopFrames.Capture(v, pose.Ut), TimeWarp.fixedDeltaTime);
             var step = CoopFrames.BeforePhysicsStep(body, pose, TimeWarp.fixedDeltaTime, r.Extra);
             CoopFrames.Apply(v, body, step, true);
             r.BlendStartRealtime = -1f;
@@ -699,14 +706,9 @@ namespace LmpClient.Systems.Coop
             if (vessel.packed || vessel.mainBody.flightGlobalsIndex != r.BodyIndex) return;
             if (!TryGetPresentPose(r, out var target, out var kind)) return;
             var current = CoopFrames.Capture(vessel, target.Ut);
-            // Inside a physics step the rigidbodies have yet to make this step's own motion (the game clock and the
-            // planets have already moved on; see CoopFrames.BeforePhysicsStep): add it before measuring the gap.
+            // Inside a physics step the rigidbodies have yet to make this step's own motion: add it before measuring the gap.
             if (Time.inFixedTimeStep)
-            {
-                var dt = TimeWarp.fixedDeltaTime;
-                current = SnapshotBuffer.Extrapolate(current, dt);
-                current.Pos = current.Pos - CoopFrames.FromD(CoopFrames.WorldToBodyDir(vessel.mainBody, Krakensbane.GetFrameVelocity())) * dt;
-            }
+                current = CoopFrames.AfterPhysicsStep(vessel.mainBody, current, TimeWarp.fixedDeltaTime);
             var offset = current.Pos - target.Pos;
             var newest = r.Buffer.Newest;
             var detail = $"gap {offset.Length:F2} m, speed {current.Vel.Length:F0} m/s, {kind} from {r.Buffer.Count} samples " +

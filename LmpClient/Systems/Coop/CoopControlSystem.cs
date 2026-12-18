@@ -97,13 +97,33 @@ namespace LmpClient.Systems.Coop
             if (pilot == Me) return;
 
             _pending = new PendingTake { VesselId = v.id, Since = Time.realtimeSinceStartup };
-            if (string.IsNullOrEmpty(pilot))
+            // Nobody flies it: ask the game that simulates it, which hands it over the same way a pilot does (and may
+            // keep simulating it, if its own vessel touches it: CoopHold).
+            var asked = string.IsNullOrEmpty(pilot) ? LockSystem.LockQuery.GetUpdateLockOwner(v.id) : pilot;
+            if (string.IsNullOrEmpty(asked) || asked == Me)
             {
                 RequestLock(_pending);
                 return;
             }
-            Send(new ControlMsg { VesselId = v.id, Kind = CoopControlKind.Request, From = Me, To = pilot });
-            LunaScreenMsg.PostScreenMessage($"Asking {pilot} for the controls...", 2f, ScreenMessageStyle.UPPER_CENTER);
+            Send(new ControlMsg { VesselId = v.id, Kind = CoopControlKind.Request, From = Me, To = asked });
+            LunaScreenMsg.PostScreenMessage($"Asking {asked} for the controls...", 2f, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        /// <summary>
+        /// LMP gave us the controls of a vessel on its own (its pilot left it, e.g. for an EVA) and another game
+        /// simulates it: ask that game for it as a take-over does, rather than taking the simulation outright. It
+        /// answers with a hand-over and may keep simulating it (CoopHold). False when there is no one to ask.
+        /// </summary>
+        public bool AskForSimulation(Guid vesselId)
+        {
+            if (!Enabled || !CoopReplicaSystem.CoopActive) return false;
+            var owner = LockSystem.LockQuery.GetUpdateLockOwner(vesselId);
+            if (string.IsNullOrEmpty(owner) || owner == Me) return false;
+            if (_pending != null && _pending.VesselId == vesselId) return true;
+            _pending = new PendingTake { VesselId = vesselId, Since = Time.realtimeSinceStartup };
+            Send(new ControlMsg { VesselId = vesselId, Kind = CoopControlKind.Request, From = Me, To = owner });
+            LunaLog.Log($"[Coop] Have the controls of {FlightGlobals.FindVessel(vesselId)?.vesselName ?? vesselId.ToString()}; asking {owner}'s game, which simulates it, to hand it over");
+            return true;
         }
 
         /// <summary>Offer the controls of our active vessel to whoever is watching it.</summary>
@@ -175,13 +195,13 @@ namespace LmpClient.Systems.Coop
             NetworkSender.QueueOutgoingMessage(MessageFactory.CreateNew<VesselCliMsg>(d));
         }
 
-        private void SendHandover(Vessel v, string to)
+        private void SendHandover(Vessel v, string to, bool keepSimulating = false)
         {
             var now = Planetarium.GetUniversalTime();
             Send(new ControlMsg
             {
                 VesselId = v.id,
-                Kind = CoopControlKind.Release,
+                Kind = keepSimulating ? CoopControlKind.ReleaseKeepingSimulation : CoopControlKind.Release,
                 From = Me,
                 To = to,
                 HasSnapshot = v.loaded && !v.packed,
@@ -210,15 +230,18 @@ namespace LmpClient.Systems.Coop
                 switch (c.Kind)
                 {
                     case CoopControlKind.Request:
-                        // Someone asks for the controls of a vessel we fly: hand them over right away.
-                        if (c.To == Me && v != null && IAmPilot(v))
+                        // Someone asks for the controls of a vessel we fly, or that nobody flies and we simulate: hand
+                        // them over right away.
+                        if (c.To == Me && v != null && (IAmPilot(v) || (LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, Me) &&
+                            (string.IsNullOrEmpty(PilotOf(v)) || PilotOf(v) == c.From))))
                         {
-                            SendHandover(v, c.From);
+                            SendHandover(v, c.From, CoopHold.KeepsWhenHandingOver(v));
                             LunaScreenMsg.PostScreenMessage($"{c.From} took the controls", 3f, ScreenMessageStyle.UPPER_CENTER);
                             LunaLog.Log($"[Coop] Handing {v.vesselName} to {c.From}");
                         }
                         break;
                     case CoopControlKind.Release:
+                    case CoopControlKind.ReleaseKeepingSimulation:
                         // Controls offered to us (or to anyone watching): take them if we watch that vessel.
                         if (c.From == Me) break;
                         var forUs = c.To == Me || (string.IsNullOrEmpty(c.To) && v != null && v == FlightGlobals.ActiveVessel && VesselCommon.IsSpectating);
@@ -264,6 +287,15 @@ namespace LmpClient.Systems.Coop
         {
             if (p.LockRequested) return;
             p.LockRequested = true;
+            if (p.Handover != null && p.Handover.Kind == CoopControlKind.ReleaseKeepingSimulation)
+            {
+                // The game that simulates it keeps doing so while its vessel touches it: the controls only. This game
+                // goes on drawing it, and its controls reach it over the cockpit stream (CoopHold).
+                CoopHold.ControlsCameWithoutSimulation(p.VesselId);
+                LockSystem.Singleton.AcquireControlLock(p.VesselId, true, true);
+                VesselCommon.RemoveVesselFromSystems(p.VesselId);
+                return;
+            }
             // Both at once: flying a vessel means simulating it (LMP takes the update lock too, but only once the
             // server has confirmed the control lock, and holds it a round trip later still). Until then this game
             // had the controls of a vessel the other game simulated, which is a different state (CoopHold: the
@@ -285,10 +317,20 @@ namespace LmpClient.Systems.Coop
             if (p == null || !p.LockRequested) return;
             var v = FlightGlobals.FindVessel(p.VesselId);
             if (v == null) return;
-            if (!LockSystem.LockQuery.ControlLockBelongsToPlayer(v.id, Me) || !LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, Me))
-                return;
-
+            if (!LockSystem.LockQuery.ControlLockBelongsToPlayer(v.id, Me)) return;
             var h = p.Handover;
+            if (CoopHold.SimulationKeptElsewhere(v.id))
+            {
+                // The controls without the simulation: nothing to place, the other game carries on with the ship.
+                FlightInputHandler.state.mainThrottle = h?.Throttle ?? 0f;
+                var keeper = LockSystem.LockQuery.GetUpdateLockOwner(v.id);
+                LunaScreenMsg.PostScreenMessage($"You have the controls. {keeper}'s game simulates {v.vesselName} while they touch it", 4f, ScreenMessageStyle.UPPER_CENTER);
+                LunaLog.Log($"[Coop] Took the controls of {v.vesselName}; {keeper}'s game keeps simulating it while their vessel touches it");
+                _pending = null;
+                return;
+            }
+            if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, Me)) return;
+
             var replica = CoopReplicaSystem.Singleton.GetReplica(v.id);
             // If this game was drawing the vessel from the pilot's stream until a moment ago, its physics state is
             // already the pilot's (to within centimetres) and moving: just carry on from it, so the controls change

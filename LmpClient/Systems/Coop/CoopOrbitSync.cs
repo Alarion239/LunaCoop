@@ -169,17 +169,12 @@ namespace LmpClient.Systems.Coop
             phaseSec = phase;
             if (double.IsNaN(posError) || double.IsNaN(velError) || posError > 20 || velError > 0.5) return false;
 
-            var shift = (Vector3)dPos;
+            CoopFrames.Shift(v, (Vector3)dPos);
             var push = (Vector3)dVel;
             for (var i = 0; i < v.parts.Count; i++)
             {
                 var part = v.parts[i];
                 if (part == null || part.rb == null) continue;
-                if (part.physicalSignificance == Part.PhysicalSignificance.FULL)
-                {
-                    part.rb.position += shift;
-                    part.partTransform.position += shift;
-                }
                 part.rb.velocity += push;
             }
             return true;
