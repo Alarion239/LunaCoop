@@ -154,7 +154,8 @@ namespace LmpClient.Systems.Warp
         private void EnforceLevel()
         {
             if (TimeWarp.fetch == null || !HighLogic.LoadedSceneIsGame) return;
-            if (TimeWarp.CurrentRateIndex != Level.Index || (Level.Index > 0 && (TimeWarp.WarpMode == TimeWarp.Modes.LOW) != Level.Physics))
+            if (TimeWarp.CurrentRateIndex != Level.Index || (Level.Index > 0 && (TimeWarp.WarpMode == TimeWarp.Modes.LOW) != Level.Physics)
+                || TimeWarp.CurrentRate < 0.01f)
                 ApplyLevelToKsp(Level);
         }
 
@@ -170,8 +171,12 @@ namespace LmpClient.Systems.Warp
                     if (TimeWarp.WarpMode != mode)
                         TimeWarp.fetch.Mode = mode;
                 }
-                if (TimeWarp.CurrentRateIndex != level.Index)
+                if (TimeWarp.CurrentRateIndex != level.Index || TimeWarp.CurrentRate < 0.01f)
+                {
+                    if (TimeWarp.CurrentRate < 0.01f)
+                        LunaLog.Log($"[LMP]: [Coop] KSP's warp rate was 0, setting it to the shared {level}");
                     TimeWarp.SetRate(level.Index, false, false);
+                }
             }
             catch (Exception e)
             {
@@ -191,16 +196,20 @@ namespace LmpClient.Systems.Warp
         {
             if (Applying) return true;
 
+            var physics = TimeWarp.fetch != null && TimeWarp.WarpMode == TimeWarp.Modes.LOW;
+            var requested = physics ? WarpLevel.PhysicsWarp(rateIndex) : WarpLevel.Rails(rateIndex);
+            // Not a change of the shared level (KSP's own start-up call that sets 1x, or a key press at the end of the
+            // range): let KSP run it. Blocking it left KSP's clock rate at 0 after a scene load, so the clock only
+            // moved when LMP snapped it forward, and each snap put the ship on rails and back (jolts, orbit drift).
+            if (requested == Level) return true;
+
             if (WarpToActive)
             {
                 LunaLog.Log("[LMP]: [Coop] Warp-to cancelled: warp changed by hand");
                 _warpToUT = double.NaN;
             }
 
-            var physics = TimeWarp.fetch != null && TimeWarp.WarpMode == TimeWarp.Modes.LOW;
-            var requested = physics ? WarpLevel.PhysicsWarp(rateIndex) : WarpLevel.Rails(rateIndex);
-            if (requested != Level)
-                SendRequest(requested);
+            SendRequest(requested);
             return false;
         }
 
