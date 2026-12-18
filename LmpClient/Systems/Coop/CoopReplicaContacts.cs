@@ -70,8 +70,9 @@ namespace LmpClient.Systems.Coop
         /// A pair is separated in the step before it could first touch: when the two vessels' collider boxes, each
         /// grown by how far that vessel can move in one step, overlap. It is let go once they are apart by more than
         /// that again (one more step's motion of slack, so a pair hovering at the edge isn't switched every step).
-        /// A separated pair is set again whenever either vessel's colliders change (a collider switched off and on
-        /// forgets what it ignored; parts come and go).
+        /// A separated pair is set again whenever either vessel's set of colliders changes (parts come and go; a
+        /// collider switched off forgets what it ignored, Unity's documented rule) and whenever KSP rewrites the
+        /// ignore table itself (<see cref="AfterKspRewroteIgnores"/>).
         /// </summary>
         public static void Tick()
         {
@@ -133,7 +134,6 @@ namespace LmpClient.Systems.Coop
                     if (known)
                     {
                         if (pair.RemoteVersion != remote.Version || pair.LocalVersion != local.Version) Separate(key, pair, remote, local);
-                        else Restore(pair, remote, local);
                         continue;
                     }
                     if (Yields(remote, local) && Near(remote, local, 1))
@@ -212,7 +212,11 @@ namespace LmpClient.Systems.Coop
                 else bounds.Encapsulate(c.bounds);
                 first = false;
             }
-            shape.Active = active;
+            if (active != shape.Active)
+            {
+                shape.Active = active;
+                shape.Version++;
+            }
 
             var moved = shape.HasBounds && !first ? (bounds.center - shape.LastCenter).magnitude : 0f;
             var speed = v.packed || v.rootPart == null || v.rootPart.rb == null ? 0f : v.rootPart.rb.velocity.magnitude * dt;
@@ -259,43 +263,28 @@ namespace LmpClient.Systems.Coop
         }
 
         /// <summary>
-        /// Sets again the ignores Unity dropped. A collider switched off loses every collision it ignored, and KSP
-        /// switches an EVA kerbal's colliders off and on as it changes state (on rails, on the ladder, letting go),
-        /// sometimes within one step: the kerbal's helmet then hit the ship it was passing through. A collider loses
-        /// all its ignores at once, so asking each collider about one partner on the other side finds every loss.
+        /// KSP's own collision manager has just rewritten the ignore table of every pair of loaded vessels: parts of
+        /// different vessels collide, so it told Unity to let every such pair of colliders touch, wiping our
+        /// separation. KSP does this when a vessel loads or goes off rails, when parts couple or decouple and when a
+        /// kerbal goes on EVA or boards, inside its own physics-step code, after this game placed the replicas and
+        /// before the step is simulated: the other player's kerbal, loaded next to our ship, hit it in that very
+        /// step. Called right after KSP's rewrite (Harmony postfix), so the separation holds for the step about to be
+        /// simulated.
         /// </summary>
-        private static void Restore(Pair pair, Shape remote, Shape local)
+        public static void AfterKspRewroteIgnores()
         {
-            var probeLocal = FirstActive(local.Colliders);
-            var probeRemote = FirstActive(remote.Colliders);
-            if (probeLocal == null || probeRemote == null) return;
-            var restored = 0;
-            foreach (var c in remote.Colliders)
+            if (Separated.Count == 0) return;
+            var count = 0;
+            foreach (var pair in Separated.Values)
             {
-                if (!IsActive(c) || Physics.GetIgnoreCollision(c, probeLocal)) continue;
-                foreach (var l in local.Colliders)
-                    if (l != null) { Physics.IgnoreCollision(c, l, true); pair.Ledger.Add(c, l); }
-                restored++;
+                count += pair.Ledger.Count;
+                pair.Ledger.ForEach((a, b) =>
+                {
+                    if (a != null && b != null) Physics.IgnoreCollision(a, b, true);
+                });
             }
-            foreach (var l in local.Colliders)
-            {
-                if (!IsActive(l) || Physics.GetIgnoreCollision(probeRemote, l)) continue;
-                foreach (var c in remote.Colliders)
-                    if (c != null) { Physics.IgnoreCollision(c, l, true); pair.Ledger.Add(c, l); }
-                restored++;
-            }
-            if (restored > 0)
-                LunaLog.Log($"[Coop] {remote.Vessel.vesselName} still passes through {local.Vessel.vesselName}: set again for {restored} " +
-                            "collider(s) switched off and on since (Unity forgets what a switched-off collider ignored)");
-        }
-
-        private static bool IsActive(Collider c) => c != null && c.enabled && c.gameObject.activeInHierarchy;
-
-        private static Collider FirstActive(List<Collider> colliders)
-        {
-            foreach (var c in colliders)
-                if (IsActive(c)) return c;
-            return null;
+            LunaLog.Log($"[Coop] KSP reset which colliders of different vessels touch; {Separated.Count} pair(s) of vessels kept passing " +
+                        $"through each other ({count} collider pairs set again)");
         }
 
         private static void Release(Key key)

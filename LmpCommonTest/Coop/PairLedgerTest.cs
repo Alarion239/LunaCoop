@@ -60,5 +60,18 @@ namespace LmpCommonTest.Coop
             Assert.IsTrue(ledger.Add(a2, b));
             Assert.AreEqual(2, ledger.Count);
         }
+
+        [TestMethod]
+        public void ForEachVisitsEveryPairOnceAndKeepsThem()
+        {
+            var a = new Thing("a"); var b = new Thing("b"); var c = new Thing("c");
+            var ledger = new PairLedger<Thing>();
+            ledger.Add(a, b); ledger.Add(b, a); ledger.Add(a, c);
+            var seen = 0;
+            ledger.ForEach((x, y) => seen++);
+            Assert.AreEqual(2, seen);
+            Assert.AreEqual(2, ledger.Count);
+            Assert.IsTrue(ledger.Contains(b, a));
+        }
     }
 }

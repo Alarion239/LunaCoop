@@ -4,61 +4,25 @@ using System.Globalization;
 namespace LmpClient.VesselUtilities
 {
     /// <summary>
-    /// Defensive rewriter for non-finite double tokens ("Infinity"/"+Infinity"/"-Infinity"/"NaN",
-    /// any casing) in the <c>DISCOVERY</c> sub-node of a vessel <see cref="ConfigNode"/>.
+    /// Keeps stock KSP's <c>DiscoveryInfo.Load</c> from throwing on a vessel's <c>DISCOVERY</c> values, which would
+    /// leave <c>ProtoVessel.Load</c> half done and the vessel dead on this client every time the server resends it.
     ///
-    /// Why this exists at all: stock KSP serialises <see cref="DiscoveryInfo"/>'s
-    /// <c>lifetime</c> / <c>refTime</c> / <c>lastObservedTime</c> via <see cref="double.ToString()"/> in the
-    /// game's culture, which for <see cref="double.PositiveInfinity"/> is that language's word ("Infinity",
-    /// "бесконечность", "+unendlich"...), and parses them back with <see cref="double.Parse(string)"/> in the
-    /// reading game's culture, which throws <see cref="FormatException"/> on any other language's word. Once the
-    /// parse throws, <c>ProtoVessel.Load</c> unwinds half-instantiated and the vessel is dead on that client every
-    /// time the server resends it. LunaCoop's sender (VesselSerializer) writes these values as a number every
-    /// culture reads; the passes below cover copies from older clients and values KSP synthesises locally.
+    /// <c>DiscoveryInfo.Load</c> reads <c>lastObservedTime</c> / <c>lifetime</c> / <c>refTime</c> with
+    /// <see cref="double.Parse(string)"/>, which throws exactly when <see cref="double.TryParse(string, NumberStyles, IFormatProvider, out double)"/>
+    /// with <see cref="NumberStyles.Float"/> | <see cref="NumberStyles.AllowThousands"/> in the current culture fails.
+    /// A value is rewritten only then (an empty value has been seen from a peer), so every rewrite logged is a value
+    /// that would really have broken the load. "Infinity", which KSP writes for a vessel that never stops being
+    /// tracked, is read fine: KSP sets its main thread to English and LMP's tasks inherit it (checked in the game with
+    /// the harness's "discoveryload", on the main thread and in an LMP task).
     ///
-    /// Why two ingress points (and why a shared helper):
-    /// <list type="bullet">
-    /// <item>
-    /// <description>
-    /// <see cref="VesselSerializer.CreateSafeProtoVesselFromConfigNode"/> sanitises the raw
-    /// wire-side <see cref="ConfigNode"/> *before* <c>new ProtoVessel(...)</c>. This catches
-    /// vessels that arrive from the server with <c>"Infinity"</c> already in the
-    /// <c>DISCOVERY</c> node (asteroids/comets that round-tripped through the bug on a peer).
-    /// </description>
-    /// </item>
-    /// <item>
-    /// <description>
-    /// <see cref="VesselLoader"/> sanitises <c>protoVessel.discoveryInfo</c> *after*
-    /// construction and immediately before <c>vesselProto.Load(...)</c>. This catches the
-    /// case the wire-side pass cannot see: when the input <see cref="ConfigNode"/> has no
-    /// <c>DISCOVERY</c> sub-node at all (typical for stations / probes / EVA / flag vessels
-    /// that the originating client never had to give a tracking lifetime to), stock KSP's
-    /// <c>ProtoVessel</c> constructor synthesises a default <c>DiscoveryInfo</c> with
-    /// <see cref="double.PositiveInfinity"/> for both <c>lifetime</c> and <c>refTime</c> and
-    /// serialises it back into <c>protoVessel.discoveryInfo</c> as the literal string
-    /// <c>"Infinity"</c>. From the wire-side pass's perspective there was nothing to fix;
-    /// the bad values only appear post-construction.
-    /// </description>
-    /// </item>
-    /// </list>
-    ///
-    /// We replace the offending tokens with a large finite sentinel
-    /// (<see cref="FiniteSentinelSeconds"/>) formatted in invariant culture. This preserves
-    /// the original semantic ("effectively never expires") while remaining a well-formed
-    /// double that round-trips through the broken Mono parse path. NaN gets the same
-    /// treatment because the parse on NaN is just as fragile and a NaN lifetime has no
-    /// meaningful interpretation anyway.
+    /// Two points where values are checked: the received node before <c>new ProtoVessel(...)</c>
+    /// (<see cref="VesselSerializer.CreateSafeProtoVesselFromConfigNode"/>), and <c>protoVessel.discoveryInfo</c>
+    /// right before <c>vesselProto.Load(...)</c> (<see cref="VesselLoader"/>), where missing keys are also added.
     /// </summary>
     public static class DiscoveryInfoSanitizer
     {
-        // Stand-in we write in place of "Infinity"/"-Infinity" / "NaN" tokens. 1e20 (in
-        // seconds) is ~3.17e12 KSP-years -- effectively infinite for any game-time
-        // lifetime/refTime comparison, while still being a well-formed finite double that
-        // round-trips through Mono's broken single-arg Double.Parse on every culture/runtime
-        // KSP ships on. We deliberately do NOT use double.MaxValue: its "R" round-trip
-        // string ("1.7976931348623157E+308") has historically tripped the same Mono parse
-        // path on a subset of installs, and we have no upside from sitting that close to
-        // the type ceiling.
+        // Written in place of a value this game cannot read: 1e20 s (~3e12 Kerbin years) means "never expires" for
+        // lifetime/refTime, and its invariant "R" form (1E+20) is read by every culture.
         public const double FiniteSentinelSeconds = 1e20;
 
         // Default `state` we write when DISCOVERY/state is missing. -1 (all bits set) is
@@ -104,13 +68,13 @@ namespace LmpClient.VesselUtilities
             if (discoveryNode == null) return 0;
 
             var rewrites = 0;
-            rewrites += RewriteNonFiniteDouble(discoveryNode, "lifetime", vesselId, origin, quiet);
-            rewrites += RewriteNonFiniteDouble(discoveryNode, "refTime", vesselId, origin, quiet);
-            rewrites += RewriteNonFiniteDouble(discoveryNode, "lastObservedTime", vesselId, origin, quiet);
+            rewrites += RewriteUnreadableDouble(discoveryNode, "lifetime", vesselId, origin, quiet);
+            rewrites += RewriteUnreadableDouble(discoveryNode, "refTime", vesselId, origin, quiet);
+            rewrites += RewriteUnreadableDouble(discoveryNode, "lastObservedTime", vesselId, origin, quiet);
 
             if (rewrites > 0 && !quiet)
             {
-                LunaLog.Log($"[LMP]: Sanitised {rewrites} non-finite DiscoveryInfo value(s) " +
+                LunaLog.Log($"[LMP]: Sanitised {rewrites} unreadable DiscoveryInfo value(s) " +
                             $"on vessel {vesselId} ({origin}) to keep ProtoVessel.Load from " +
                             $"throwing FormatException in DiscoveryInfo.Load.");
             }
@@ -118,33 +82,10 @@ namespace LmpClient.VesselUtilities
         }
 
         /// <summary>
-        /// Last-line-of-defense pass for <see cref="ProtoVessel.discoveryInfo"/> that runs
-        /// immediately before <c>vesselProto.Load(...)</c>. Guarantees the post-condition
-        /// "<see cref="ProtoVessel.discoveryInfo"/> is a non-null <see cref="ConfigNode"/>
-        /// whose <c>state</c> / <c>lastObservedTime</c> / <c>lifetime</c> / <c>refTime</c>
-        /// / <c>size</c> values are all present and finite", which is the precondition that
-        /// keeps stock KSP's <c>DiscoveryInfo.Load</c> off its synthesise-then-parse path.
-        ///
-        /// Why a presence-AND-finiteness pass and not just the finiteness pass that lived
-        /// here originally: empirically (per LMP server traces), some vessels arrive with
-        /// no <c>DISCOVERY</c> sub-node at all in their wire <see cref="ConfigNode"/>, and
-        /// stock KSP's <c>ProtoVessel</c> constructor leaves <c>discoveryInfo</c> null /
-        /// empty in that case. When <c>ProtoVessel.Load</c> later runs, it synthesises a
-        /// default <see cref="DiscoveryInfo"/> with <see cref="double.PositiveInfinity"/>
-        /// for <c>lifetime</c> and <c>refTime</c>, serialises them back into
-        /// <c>this.discoveryInfo</c> via the default <see cref="double.ToString()"/> (i.e.
-        /// the literal string "Infinity"), and then immediately re-parses them through
-        /// <c>DiscoveryInfo.Load</c> -- the same Mono parse path that throws
-        /// <see cref="FormatException"/> on the "Infinity" token. Because that whole
-        /// synthesise-and-parse cycle happens *inside* <c>vesselProto.Load(...)</c>, the
-        /// finiteness-only pass had no node to fix at the moment we ran it (the offending
-        /// values didn't exist yet) and the original failure reproduced unchanged.
-        ///
-        /// By pre-populating a complete and finite <c>DISCOVERY</c> node here, we steer
-        /// stock KSP's loader into its "use the provided node" branch and the synthesise
-        /// path never runs. Any pre-existing values are preserved untouched (we only set
-        /// keys that are missing); only non-finite values get rewritten via the normal
-        /// sanitisation pass.
+        /// Pass over <see cref="ProtoVessel.discoveryInfo"/> right before <c>vesselProto.Load(...)</c>: makes it a
+        /// node whose <c>state</c> / <c>lastObservedTime</c> / <c>lifetime</c> / <c>refTime</c> / <c>size</c> are all
+        /// present, and whose three doubles <c>DiscoveryInfo.Load</c> can read. Values already there and readable are
+        /// kept as they are; missing keys are added, unreadable doubles replaced.
         /// </summary>
         /// <returns>True if any field was added or rewritten; false if the proto already
         /// satisfied the post-condition. Used purely so the caller can decide whether to
@@ -164,22 +105,14 @@ namespace LmpClient.VesselUtilities
             var vesselId = vesselProto.vesselID;
             var sentinel = FiniteSentinelSeconds.ToString("R", CultureInfo.InvariantCulture);
 
-            //Three doubles use the strict "present AND non-empty AND parseable as finite
-            //double" check. The empty-string case is observed in the wild (a peer wrote
-            //out `lifetime = ` with no value) -- HasValue returns true for the empty key,
-            //so a simple AddIfMissing pass would leave it untouched and `Double.Parse("")`
-            //would throw FormatException inside DiscoveryInfo.Load. The non-finite case
-            //("Infinity"/"NaN") has the same exception shape via a different code path.
-            //EnsureFiniteDouble unifies both into one rewrite if the current value isn't
-            //a value Double.Parse on Mono will accept.
+            //The three doubles must be present and readable by DiscoveryInfo.Load's Double.Parse. An empty value
+            //has been seen from a peer (`lifetime = `): HasValue is true for it, so AddIfMissing alone would leave
+            //it and Double.Parse("") would throw.
             if (EnsureFiniteDouble(node, "lifetime", sentinel, vesselId)) changed = true;
             if (EnsureFiniteDouble(node, "refTime", sentinel, vesselId)) changed = true;
             if (EnsureFiniteDouble(node, "lastObservedTime", "0", vesselId)) changed = true;
 
-            //state and size are int-typed in stock KSP; their parse path uses int.Parse
-            //which doesn't share the Mono Double.Parse("Infinity") bug. We only need to
-            //ensure the keys are present so KSP doesn't enter its synthesise-default
-            //branch on this vessel.
+            //state and size are ints in stock KSP; they only need to be present.
             if (AddIfMissing(node, "state", DefaultStateValue)) changed = true;
             if (AddIfMissing(node, "size", DefaultSizeValue)) changed = true;
 
@@ -191,19 +124,15 @@ namespace LmpClient.VesselUtilities
                             $"refTime={node.GetValue("refTime")}, " +
                             $"lastObservedTime={node.GetValue("lastObservedTime")}, " +
                             $"size={node.GetValue("size")}). " +
-                            $"This blocks ProtoVessel.Load's synthesise-then-parse path that " +
-                            $"throws FormatException on \"Infinity\"/\"\" inside DiscoveryInfo.Load.");
+                            "Unreadable values would make DiscoveryInfo.Load throw.");
             }
             return changed;
         }
 
         /// <summary>
-        /// Ensures <paramref name="node"/>[<paramref name="key"/>] holds a value that
-        /// stock KSP's <c>Double.Parse(string)</c> on Mono will accept as a finite double.
-        /// If the key is missing, the value is null/empty/whitespace, or the value is one
-        /// of the non-finite tokens recognised by <see cref="IsNonFiniteDoubleToken"/>,
-        /// rewrites it to <paramref name="replacement"/>. Returns true when a write
-        /// occurred. Pre-existing finite values are preserved untouched.
+        /// Ensures <paramref name="node"/>[<paramref name="key"/>] holds a value DiscoveryInfo.Load can read: a
+        /// missing, empty or unreadable value becomes <paramref name="replacement"/> (negated for a value written
+        /// with a minus sign). Returns true when a write occurred.
         /// </summary>
         private static bool EnsureFiniteDouble(ConfigNode node, string key, string replacement, Guid vesselId)
         {
@@ -217,17 +146,13 @@ namespace LmpClient.VesselUtilities
             {
                 reason = $"empty('{raw}')";
             }
-            else if (IsNonFiniteDoubleToken(raw.Trim(), out _))
+            else if (!Readable(raw))
             {
-                reason = $"non-finite('{raw}')";
+                reason = $"unreadable('{raw}')";
+                if (raw.Trim().StartsWith("-")) replacement = "-" + replacement;
             }
             else
             {
-                //Treat as already-fine. We deliberately do NOT TryParse here: the whole
-                //point of this helper is that Mono's Double.Parse on the values stock KSP
-                //is about to read can throw on tokens TryParse would happily accept (in
-                //particular "Infinity"). Filtering by the exact non-finite token set
-                //above is what gives us a consistent reproducer-driven check.
                 return false;
             }
 
@@ -242,9 +167,7 @@ namespace LmpClient.VesselUtilities
         /// <summary>
         /// Adds <paramref name="key"/>=<paramref name="value"/> to <paramref name="node"/>
         /// only if <paramref name="key"/> is not already present. Returns true when the
-        /// add happened, false when the key was already there (server-provided int values
-        /// for state/size go through int.Parse, which doesn't suffer the Mono "Infinity"
-        /// bug, so leaving non-empty existing values alone is safe).
+        /// add happened, false when the key was already there.
         /// </summary>
         private static bool AddIfMissing(ConfigNode node, string key, string value)
         {
@@ -254,56 +177,29 @@ namespace LmpClient.VesselUtilities
         }
 
         /// <summary>
-        /// If <paramref name="node"/>[<paramref name="key"/>] holds a non-finite token,
-        /// replace it with the finite sentinel (signed appropriately for "-Infinity") and
-        /// return 1. Returns 0 for missing keys and for values that are already finite or
-        /// otherwise non-matching (we deliberately leave malformed-but-finite-looking
-        /// strings alone -- those are stock KSP's problem to surface, not ours to mutate).
+        /// If <paramref name="node"/>[<paramref name="key"/>] holds a value this game cannot read, replaces it with
+        /// the sentinel (negated for a value written with a minus sign) and returns 1; 0 for missing or readable values.
         /// </summary>
-        private static int RewriteNonFiniteDouble(ConfigNode node, string key, Guid vesselId, string origin, bool quiet)
+        private static int RewriteUnreadableDouble(ConfigNode node, string key, Guid vesselId, string origin, bool quiet)
         {
             var raw = node.GetValue(key);
             if (string.IsNullOrEmpty(raw)) return 0;
 
-            var trimmed = raw.Trim();
-            if (!IsNonFiniteDoubleToken(trimmed, out var negative)) return 0;
+            if (Readable(raw)) return 0;
+            var negative = raw.Trim().StartsWith("-");
 
             var replacement = (negative ? -FiniteSentinelSeconds : FiniteSentinelSeconds)
                 .ToString("R", CultureInfo.InvariantCulture);
             node.SetValue(key, replacement);
             if (!quiet)
                 LunaLog.Log($"[LMP]: Vessel {vesselId} ({origin}) DISCOVERY/{key}='{raw}' is " +
-                        $"non-finite; rewriting to '{replacement}' to survive DiscoveryInfo.Load.");
+                        $"not readable here; rewriting to '{replacement}' to survive DiscoveryInfo.Load.");
             return 1;
         }
 
-        /// <summary>
-        /// True for the words a game writes for a non-finite double: stock KSP saves DiscoveryInfo through
-        /// <see cref="double.ToString()"/> in the game's own culture ("Infinity" in English, "бесконечность" in
-        /// Russian, "+unendlich" in German, "+Infini" in French) and reads it back with <see cref="double.Parse(string)"/>
-        /// in the reading game's culture, which only knows its own word: a vessel saved by a game in one language
-        /// throws FormatException when loaded by a game in another (checked with the harness's "parseinf"). The
-        /// English words and this game's own words are recognised.
-        /// </summary>
-        private static bool IsNonFiniteDoubleToken(string value, out bool negative)
-        {
-            negative = false;
-            var own = NumberFormatInfo.CurrentInfo;
-            if (string.Equals(value, "Infinity", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(value, "+Infinity", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(value, own.PositiveInfinitySymbol, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-            if (string.Equals(value, "-Infinity", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(value, own.NegativeInfinitySymbol, StringComparison.OrdinalIgnoreCase))
-            {
-                negative = true;
-                return true;
-            }
-            if (string.Equals(value, own.NaNSymbol, StringComparison.OrdinalIgnoreCase)) return true;
-            //NaN has no meaningful sign for our purposes; just treat as positive sentinel.
-            return string.Equals(value, "NaN", StringComparison.OrdinalIgnoreCase);
-        }
+        /// <summary>Whether stock KSP's <see cref="double.Parse(string)"/> reads this value on this thread.</summary>
+        private static bool Readable(string value) =>
+            !string.IsNullOrWhiteSpace(value) &&
+            double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out _);
     }
 }

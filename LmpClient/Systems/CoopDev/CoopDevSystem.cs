@@ -387,6 +387,30 @@ namespace LmpClient.Systems.CoopDev
                                 i * over / count);
                         return $"resending {target.vesselName} {count} times over {over:F1} s";
                     }
+                case "discoveryload":
+                    {
+                        // discoveryload: does stock DiscoveryInfo.Load read "Infinity" here, on the main thread and in
+                        // one of LMP's tasks?
+                        string Load()
+                        {
+                            var node = new ConfigNode("DISCOVERY");
+                            node.AddValue("state", "29");
+                            node.AddValue("lastObservedTime", "12.5");
+                            node.AddValue("lifetime", "Infinity");
+                            node.AddValue("refTime", "Infinity");
+                            node.AddValue("size", "2");
+                            try
+                            {
+                                var info = new DiscoveryInfo(vessel);
+                                info.Load(node);
+                                return $"{System.Threading.Thread.CurrentThread.CurrentCulture.Name}: ok, lifetime={info.unobservedLifetime}";
+                            }
+                            catch (Exception e) { return $"{System.Threading.Thread.CurrentThread.CurrentCulture.Name}: {e.GetType().Name} {e.Message}"; }
+                        }
+                        string inTask = null;
+                        SystemBase.TaskFactory.StartNew(() => inTask = Load()).Wait(10000);
+                        return $"main {Load()} | task {inTask ?? "?"}";
+                    }
                 case "parseinf":
                     {
                         // parseinf: how this KSP parses the tokens KSP writes for an infinite double.

@@ -26,6 +26,12 @@ namespace LmpCommon.Coop
 
         public bool Contains(T a, T b) => a != null && b != null && _pairs.Contains(new Pair(a, b));
 
+        /// <summary>Hands every recorded pair to <paramref name="visit"/> (in the order added), keeping them all.</summary>
+        public void ForEach(Action<T, T> visit)
+        {
+            foreach (var p in _order) visit(p.A, p.B);
+        }
+
         /// <summary>Hands every recorded pair to <paramref name="undo"/> (in the order added) and forgets them all.</summary>
         public void Drain(Action<T, T> undo)
         {
