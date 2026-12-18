@@ -304,9 +304,12 @@ namespace LmpClient.Windows.Coop
             // Fit the content every frame, so the window shrinks again when a section goes away (scene change, fold).
             WindowRect.height = WindowHeight;
             var before = WindowRect.position;
-            WindowRect = FixWindowPos(GUILayout.Window(6750 + MainSystem.WindowOffset, WindowRect, DrawContent, "LunaCoop", _windowStyle, LayoutOptions));
+            var placed = GUILayout.Window(6750 + MainSystem.WindowOffset, WindowRect, DrawContent, "LunaCoop", _windowStyle, LayoutOptions);
+            // Unity hands back a dragged position on the next GUI call for this window, whatever event that is (usually
+            // Layout or Repaint, not MouseDrag), and only a drag moves it. Once moved, Place() leaves it alone.
+            if (placed.position != before) _userMoved = true;
+            WindowRect = FixWindowPos(placed);
             _fittedHeight = WindowRect.height;
-            if (Event.current.rawType == EventType.MouseDrag && WindowRect.position != before) _userMoved = true;
 
             var prompt = CoopSaveSystem.Prompt;
             if (prompt != null)
