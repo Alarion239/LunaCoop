@@ -97,7 +97,17 @@ namespace LmpClient.Systems.ShareProgress
             while (_actionQueue.Count > 0 && ShareSystemReady)
             {
                 var action = _actionQueue.Dequeue();
-                action?.Invoke();
+                try
+                {
+                    action?.Invoke();
+                }
+                finally
+                {
+                    //Actions apply another player's change between StartIgnoringEvents and StopIgnoringEvents. One that
+                    //throws in between must not leave this system ignoring events: this player's own changes would
+                    //silently stop being sent for the rest of the session.
+                    IgnoreEvents = false;
+                }
             }
         }
     }

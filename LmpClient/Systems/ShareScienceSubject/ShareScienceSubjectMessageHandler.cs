@@ -31,11 +31,16 @@ namespace LmpClient.Systems.ShareScienceSubject
 
         private static void NewScienceSubject(ScienceSubjectInfo subject)
         {
-            System.StartIgnoringEvents();
-
-            var currentSubjects = System.ScienceSubjects;
             var receivedSubject = ConvertByteArrayToScienceSubject(subject.Data, subject.NumBytes);
+            if (receivedSubject == null)
+            {
+                //Already logged by the conversion; leaving the subject as it is keeps this game running instead of
+                //throwing here (an unhandled error ends the session).
+                return;
+            }
 
+            System.StartIgnoringEvents();
+            var currentSubjects = System.ScienceSubjects;
             if (!currentSubjects.TryGetValue(subject.Id, out var existingSubject))
             {
                 currentSubjects.Add(receivedSubject.id, receivedSubject);
@@ -48,7 +53,6 @@ namespace LmpClient.Systems.ShareScienceSubject
                 existingSubject.science = receivedSubject.science;
                 existingSubject.scienceCap = receivedSubject.scienceCap;
             }
-
             System.StopIgnoringEvents();
             LunaLog.Log($"Science subject received: {subject.Id}");
         }
@@ -70,7 +74,15 @@ namespace LmpClient.Systems.ShareScienceSubject
                 return null;
             }
 
-            return new ScienceSubject(node);
+            try
+            {
+                return new ScienceSubject(node);
+            }
+            catch (Exception e)
+            {
+                LunaLog.LogError($"[LMP]: Error while reading science subject: {e}");
+                return null;
+            }
         }
     }
 }

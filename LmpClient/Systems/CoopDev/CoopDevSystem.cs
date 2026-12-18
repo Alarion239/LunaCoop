@@ -350,6 +350,23 @@ namespace LmpClient.Systems.CoopDev
                             case "reset":
                                 foreach (var e in exps) e.ResetExperiment();
                                 return $"reset {exps.Count}";
+                            case "transmit":
+                                {
+                                    // transmit: every result aboard (experiments and containers) is handed to R&D as a
+                                    // transmission would, one after another in the same frame.
+                                    if (ResearchAndDevelopment.Instance == null) return "no R&D in this game";
+                                    var sent = new List<string>();
+                                    foreach (var holder in vessel.FindPartModulesImplementing<IScienceDataContainer>())
+                                    foreach (var d in holder.GetData())
+                                    {
+                                        var subject = ResearchAndDevelopment.GetSubjectByID(d.subjectID);
+                                        if (subject == null) continue;
+                                        ResearchAndDevelopment.Instance.SubmitScienceData(d.dataAmount * d.baseTransmitValue, subject, 1f, vessel.protoVessel);
+                                        holder.DumpData(d);
+                                        sent.Add(d.subjectID);
+                                    }
+                                    return $"transmitted {sent.Count}: {string.Join(", ", sent)}";
+                                }
                             default:
                                 var stored = vessel.FindPartModulesImplementing<ModuleScienceContainer>().Sum(c => c.GetScienceCount());
                                 return $"experiments={exps.Count} deployed={exps.Count(e => e.Deployed)} inoperable={exps.Count(e => e.Inoperable)} " +
