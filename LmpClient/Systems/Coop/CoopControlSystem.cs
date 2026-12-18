@@ -273,6 +273,7 @@ namespace LmpClient.Systems.Coop
                 var now = Planetarium.GetUniversalTime();
                 var body = FlightGlobals.Bodies[h.BodyIndex];
                 var pose = SnapshotBuffer.Extrapolate(h.Snapshot, Math.Max(0, Math.Min(1.0, now - h.Snapshot.Ut)));
+                pose.Pos = GroundMatch.Raise(pose.Pos, replica?.GroundOffset ?? 0);
                 CoopFrames.Apply(v, body, CoopFrames.BeforePhysicsStep(body, pose, TimeWarp.fixedDeltaTime), true);
             }
 

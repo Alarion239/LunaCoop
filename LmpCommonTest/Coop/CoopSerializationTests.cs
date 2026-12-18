@@ -183,6 +183,7 @@ namespace LmpCommonTest.Coop
             d.Vel = new[] { 2200.0, 1.5, -0.25 };
             d.Rot = new[] { 0f, 0.7071f, 0f, 0.7071f };
             d.AngVel = new[] { 0.1f, 0.2f, 0.3f };
+            d.Ground = 600069.654;
             var back = (VesselCoopMotionMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
             Assert.AreEqual(d.VesselId, back.VesselId);
             Assert.AreEqual(123.456, back.GameTime, 1e-12);
@@ -191,6 +192,17 @@ namespace LmpCommonTest.Coop
             CollectionAssert.AreEqual(new[] { 2200.0, 1.5, -0.25 }, back.Vel);
             CollectionAssert.AreEqual(new[] { 0f, 0.7071f, 0f, 0.7071f }, back.Rot);
             CollectionAssert.AreEqual(new[] { 0.1f, 0.2f, 0.3f }, back.AngVel);
+            Assert.AreEqual(600069.654, back.Ground);
+        }
+
+        [TestMethod]
+        public void CoopMotionWithoutGroundStaysWithout()
+        {
+            var d = ServerFactory.CreateNewMessageData<VesselCoopMotionMsgData>();
+            d.VesselId = Guid.NewGuid();
+            d.Ground = double.NaN;
+            var back = (VesselCoopMotionMsgData)RoundTrip(ServerFactory.CreateNew<VesselCliMsg>(d), ClientFactory).Data;
+            Assert.IsTrue(double.IsNaN(back.Ground));
         }
 
         [TestMethod]

@@ -44,6 +44,22 @@ namespace LmpClient.Systems.Coop
             body.inverseRotation ? Vector3d.zero : body.angularVelocity;
 
         /// <summary>
+        /// How far from the body's centre this game's ground is straight below a world position (the pad, buildings,
+        /// terrain; never a vessel), or NaN if there is none within <see cref="GroundMatch.Reach"/>.
+        /// </summary>
+        public static double GroundBelow(CelestialBody body, Vector3d worldPos)
+        {
+            var down = body.position - worldPos;
+            if (down.sqrMagnitude < 1) return double.NaN;
+            if (!Physics.Raycast((Vector3)worldPos, (Vector3)down.normalized, out var hit, GroundMatch.Reach, LocalSceneryMask, QueryTriggerInteraction.Ignore))
+                return double.NaN;
+            return WorldToBodyPos(body, hit.point).magnitude;
+        }
+
+        /// <summary>Unity layer 15, "Local Scenery": the terrain and everything built on it.</summary>
+        private const int LocalSceneryMask = 1 << 15;
+
+        /// <summary>
         /// Samples a loaded vessel in the body-fixed frame: the pose of its root part, and the motion of the whole
         /// vessel as one rigid body, given at the root. Not the root part's own motion: a part also wobbles against
         /// the rest of the vessel on its joints (a kerbal holding the pod's ladder shook the pod at 56 deg/s while the

@@ -75,9 +75,15 @@ namespace LmpClient.Systems.VesselImmortalSys
         {
             if (vessel == null) return;
 
+            // LunaCoop: a vessel whose controls just passed to the other player is still simulated here until their
+            // stream starts (make before break, see CoopReplicaSystem.InHandover). Immortal also switches off the
+            // vessel's FlightIntegrator, which is what applies gravity to its parts: done at that moment, a ship standing
+            // on the pad lost its weight, the pad pushed it up and it bounced as the other game took over.
+            // CoopReplicaSystem asks again when the hand-over ends (SettleHandover).
             var isOurs = LockSystem.LockQuery.ControlLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName) ||
                          LockSystem.LockQuery.UpdateLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName) ||
-                         !LockSystem.LockQuery.UpdateLockExists(vessel.id);
+                         !LockSystem.LockQuery.UpdateLockExists(vessel.id) ||
+                         Coop.CoopReplicaSystem.Singleton.InHandover(vessel.id);
 
             vessel.SetImmortal(!isOurs);
         }

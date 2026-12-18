@@ -18,6 +18,11 @@ namespace LmpCommon.Message.Data.Vessel
         public double[] Vel = new double[3];
         public float[] Rot = new float[4];
         public float[] AngVel = new float[3];
+        /// <summary>
+        /// How far from the body's centre the pilot's ground is straight below <see cref="Pos"/> (NaN: none in reach).
+        /// See <see cref="Coop.GroundMatch"/>.
+        /// </summary>
+        public double Ground = double.NaN;
 
         public override string ClassName { get; } = nameof(VesselCoopMotionMsgData);
 
@@ -29,6 +34,7 @@ namespace LmpCommon.Message.Data.Vessel
             for (var i = 0; i < 3; i++) lidgrenMsg.Write(Vel[i]);
             for (var i = 0; i < 4; i++) lidgrenMsg.Write(Rot[i]);
             for (var i = 0; i < 3; i++) lidgrenMsg.Write(AngVel[i]);
+            lidgrenMsg.Write(Ground);
         }
 
         internal override void InternalDeserialize(NetIncomingMessage lidgrenMsg)
@@ -39,11 +45,12 @@ namespace LmpCommon.Message.Data.Vessel
             for (var i = 0; i < 3; i++) Vel[i] = lidgrenMsg.ReadDouble();
             for (var i = 0; i < 4; i++) Rot[i] = lidgrenMsg.ReadFloat();
             for (var i = 0; i < 3; i++) AngVel[i] = lidgrenMsg.ReadFloat();
+            Ground = lidgrenMsg.ReadDouble();
         }
 
         internal override int InternalGetMessageSize()
         {
-            return base.InternalGetMessageSize() + sizeof(int) + sizeof(double) * 6 + sizeof(float) * 7;
+            return base.InternalGetMessageSize() + sizeof(int) + sizeof(double) * 7 + sizeof(float) * 7;
         }
     }
 }

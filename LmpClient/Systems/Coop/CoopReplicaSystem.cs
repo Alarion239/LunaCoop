@@ -2,6 +2,7 @@
 using LmpClient.Network;
 using LmpClient.Systems.Lock;
 using LmpClient.Systems.SettingsSys;
+using LmpClient.Systems.VesselImmortalSys;
 using LmpClient.Systems.Warp;
 using LmpClient.VesselUtilities;
 using LmpCommon.Coop;
@@ -40,6 +41,7 @@ namespace LmpClient.Systems.Coop
             public Guid VesselId;
             public int BodyIndex;
             public Snapshot Snapshot;
+            public double Ground;
         }
 
         public class Replica
@@ -84,6 +86,14 @@ namespace LmpClient.Systems.Coop
             /// the velocities it reports; zero while it coasts.
             /// </summary>
             public Vec3d Extra;
+            /// <summary>
+            /// How much higher this game's ground is than the pilot's under the vessel (metres; see
+            /// <see cref="GroundMatch"/>). The vessel is drawn that much higher, so it stands on this game's ground.
+            /// Zero for this game's own samples.
+            /// </summary>
+            public double GroundOffset;
+            /// <summary>This game handed the vessel over and simulates it until the new pilot's stream starts (see SettleHandover).</summary>
+            public bool HandingOver;
             public FlightInputCallback FlyByWire;
             public Vessel FlyByWireVessel;
         }
@@ -161,6 +171,16 @@ namespace LmpClient.Systems.Coop
             return !LockSystem.LockQuery.UpdateLockBelongsToPlayer(vesselId, Me);
         }
 
+        /// <summary>
+        /// This game has just taken the controls of a vessel it was drawing, and its physics has yet to start the
+        /// vessel from the stream's state (<see cref="ContinueTakenOver"/>, at the next physics step). Until then its
+        /// rigidbodies only show the stream: each physics step this game ran on them from a placement they did not
+        /// reach themselves (gravity for one step, this game's ground, the joints holding the pilot's shape), so they
+        /// are no measurement of the vessel's motion. Read as one, they became the start of the take-over and the
+        /// first state sent to the other game: a ship parked on the pad left at 0.2 m/s and bounced.
+        /// </summary>
+        public bool TakingOver(Guid vesselId) => Enabled && Replicas.TryGetValue(vesselId, out var r) && r.ContinueVessel != null;
+
         /// <summary>Co-op places this vessel (drawing it, or finishing a hand-over): LMP's position sync keeps off.</summary>
         public bool PlacesVessel(Guid vesselId) => IsDriving(vesselId) || InHandover(vesselId);
 
@@ -209,7 +229,8 @@ namespace LmpClient.Systems.Coop
                                 Vel = new Vec3d(m.Vel[0], m.Vel[1], m.Vel[2]),
                                 Rot = new Quatd(m.Rot[0], m.Rot[1], m.Rot[2], m.Rot[3]),
                                 AngVel = new Vec3d(m.AngVel[0], m.AngVel[1], m.AngVel[2])
-                            }
+                            },
+                            Ground = m.Ground
                         });
                         break;
                     case VesselCoopCockpitMsgData c:
@@ -239,10 +260,12 @@ namespace LmpClient.Systems.Coop
                 {
                     r.Buffer.Clear();
                     r.BodyIndex = m.BodyIndex;
+                    r.GroundOffset = 0;
                 }
                 var late = r.Buffer.Count > 0 && m.Snapshot.Ut < r.Buffer.Newest.Ut;
                 if (r.Buffer.Add(m.Snapshot))
                 {
+                    if (!late) MatchGround(r, m.Snapshot.Pos, m.Ground);
                     // The other player's own samples from here on (this game may have been flying it until now).
                     r.OwnHistory = false;
                     r.Delay.AddSample((now - m.Snapshot.Ut) / rate);
@@ -311,6 +334,25 @@ namespace LmpClient.Systems.Coop
                 if (drawn != null && drawn.loaded && !drawn.packed && LockSystem.LockQuery.UpdateLockBelongsToPlayer(r.VesselId, Me))
                     r.ContinueVessel = drawn;
             }
+        }
+
+        /// <summary>
+        /// LMP makes a vessel immortal as soon as its controls belong to someone else, and immortal also switches off
+        /// the vessel's FlightIntegrator, the part of KSP that applies gravity to it. Through a hand-over this game still
+        /// simulates the vessel (make before break), so <see cref="VesselImmortalSystem"/> keeps it mortal meanwhile:
+        /// made immortal there, a ship standing on the pad lost its weight and the pad threw it up by centimetres just as
+        /// the other game took it over. When the hand-over ends (the vessel is drawn from the new pilot's stream, or the
+        /// wait ran out) LMP's own rule applies again.
+        /// </summary>
+        private void SettleHandover(Replica r)
+        {
+            var handing = InHandover(r.VesselId);
+            if (r.HandingOver && !handing && VesselImmortalSystem.Singleton.Enabled)
+            {
+                var vessel = FlightGlobals.FindVessel(r.VesselId);
+                if (vessel != null && vessel.loaded) VesselImmortalSystem.Singleton.SetImmortalStateBasedOnLock(vessel);
+            }
+            r.HandingOver = handing;
         }
 
         private static void StopDriving(Replica r)
@@ -386,8 +428,27 @@ namespace LmpClient.Systems.Coop
             }
             r.Extra = extra;
             pose = Ballistic.Predict(newest, now, body.gravParameter, spin, extra, horizon);
+            pose.Pos = GroundMatch.Raise(pose.Pos, r.GroundOffset);
             r.Buffer.Trim(newest.Ut - 2.0 * rate);
             return true;
+        }
+
+        /// <summary>
+        /// The pilot measured its ground under <paramref name="pos"/>; measure this game's ground under the same point
+        /// and keep the difference (see <see cref="GroundMatch"/>). Where either game found no ground in reach (high
+        /// up, or the spot is not loaded here) the last difference stands: it only matters near the ground, and
+        /// keeping it avoids a step when the ground comes into reach again.
+        /// </summary>
+        private static void MatchGround(Replica r, Vec3d pos, double pilotGround)
+        {
+            if (double.IsNaN(pilotGround) || !HighLogic.LoadedSceneIsFlight || r.BodyIndex < 0 || r.BodyIndex >= FlightGlobals.Bodies.Count) return;
+            var body = FlightGlobals.Bodies[r.BodyIndex];
+            var ours = CoopFrames.GroundBelow(body, CoopFrames.BodyToWorldPos(body, CoopFrames.ToD(pos)));
+            if (!GroundMatch.TryOffset(pilotGround, ours, out var offset)) return;
+            if (Math.Abs(offset - r.GroundOffset) > 0.01)
+                LunaLog.Log($"[Coop] The ground under {FlightGlobals.FindVessel(r.VesselId)?.vesselName ?? r.VesselId.ToString()} is " +
+                            $"{Math.Abs(offset) * 100:F1} cm {(offset >= 0 ? "higher" : "lower")} here than in the other game: drawing it on this game's ground");
+            r.GroundOffset = offset;
         }
 
         /// <summary>
@@ -454,6 +515,7 @@ namespace LmpClient.Systems.Coop
             {
                 // Decide here too: the frame the controls pass to another player must already be drawn from the stream.
                 if (!r.Driving) UpdateDrivingState(r);
+                SettleHandover(r);
                 // Taken over (here, or since the last physics step): continue it within this step.
                 if (physics && r.ContinueVessel != null) ContinueTakenOver(r);
                 if (!r.Driving || r.FlyByWireVessel == null) continue;
@@ -633,7 +695,7 @@ namespace LmpClient.Systems.Coop
                 var v = FlightGlobals.VesselsLoaded[i];
                 if (v == null || v.mainBody == null || v.rootPart == null) continue;
                 if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me)) continue;
-                if (IsDriving(v.id)) continue;
+                if (IsDriving(v.id) || TakingOver(v.id)) continue;
                 if (v.packed)
                 {
                     // On rails: no motion to stream, but the orbit is all the other game needs.
@@ -686,6 +748,7 @@ namespace LmpClient.Systems.Coop
             }
             own.Buffer.Add(s);
             own.Buffer.Trim(ut - 2.0);
+            own.GroundOffset = 0;
             own.OwnHistory = true;
             own.OwnSentRealtime = Time.realtimeSinceStartup;
             own.LastReceiveRealtime = Time.realtimeSinceStartup;
@@ -698,6 +761,7 @@ namespace LmpClient.Systems.Coop
             data.Vel[0] = s.Vel.X; data.Vel[1] = s.Vel.Y; data.Vel[2] = s.Vel.Z;
             data.Rot[0] = (float)s.Rot.X; data.Rot[1] = (float)s.Rot.Y; data.Rot[2] = (float)s.Rot.Z; data.Rot[3] = (float)s.Rot.W;
             data.AngVel[0] = (float)s.AngVel.X; data.AngVel[1] = (float)s.AngVel.Y; data.AngVel[2] = (float)s.AngVel.Z;
+            data.Ground = CoopFrames.GroundBelow(v.mainBody, v.vesselTransform.position);
             NetworkSender.QueueOutgoingMessage(MessageFactory.CreateNew<VesselCliMsg>(data));
         }
 

@@ -31,11 +31,75 @@ namespace LmpClient.Systems.CoopDev
         {
             SetupRoutine(new RoutineDefinition(250, RoutineExecution.Update, Tick));
             SetupRoutine(new RoutineDefinition(0, RoutineExecution.LateUpdate, Track));
+            SetupRoutine(new RoutineDefinition(0, RoutineExecution.FixedUpdate, Watch));
             SetupRoutine(new RoutineDefinition(250, RoutineExecution.Update, Coop.CoopSessionLog.SessionTick));
             SetupRoutine(new RoutineDefinition(0, RoutineExecution.LateUpdate, Coop.CoopSessionLog.SessionTrack));
         }
 
         internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva,apA,peA,asleep,kinematic,otherContacts";
+
+        private static int _watchSteps;
+        private static Vessel _watchVessel;
+        private static double[] _watchBase;
+        private static double _watchGround;
+        private static Vector3d _watchOrigin, _watchBody;
+
+        /// <summary>
+        /// Harness "watch": every physics step, the heights (along local up, cm from the first step) of the active
+        /// vessel's control part, root part, centre of mass and lowest part, and the root's vertical speed.
+        /// </summary>
+        public static bool WatchActive(Vessel v) => _watchSteps > 0 && ReferenceEquals(v, _watchVessel);
+
+        private static void Watch()
+        {
+            if (_watchSteps <= 0) return;
+            _watchSteps--;
+            var v = _watchVessel;
+            if (v == null || !v.loaded || v.rootPart == null) { _watchSteps = 0; return; }
+            var body = v.mainBody.position;
+            // In double: "up" in single precision, dotted with a vector 600 km long, is only good to some 4 cm, and the
+            // rounding flips as the ship moves by millimetres (it showed as jumps of 3 cm that never happened).
+            var up = ((Vector3d)v.rootPart.partTransform.position - body).normalized;
+            double H(Vector3 world) => Vector3d.Dot((Vector3d)world - body, up);
+            var low = v.parts.OrderBy(p => H(p.partTransform.position)).First();
+            var now = new[] { H(v.vesselTransform.position), H(v.rootPart.partTransform.position), H(v.CoM), H(low.partTransform.position) };
+            var groundR = Coop.CoopFrames.GroundBelow(v.mainBody, v.rootPart.partTransform.position);
+            if (_watchBase == null) { _watchBase = now; _watchGround = groundR; _watchOrigin = FloatingOrigin.Offset; _watchBody = body; }
+            var rb = v.rootPart.Rigidbody;
+            var cap = Coop.CoopFrames.Capture(v, Planetarium.GetUniversalTime());
+            var rep = "";
+            if (Coop.CoopReplicaSystem.Singleton.Replicas.TryGetValue(v.id, out var r) && r.Buffer.Count > 0)
+            {
+                var nw = r.Buffer.Newest;
+                var older = r.Buffer.AtOrBefore(nw.Ut - 0.1);
+                Coop.CoopReplicaSystem.Singleton.TryGetPresentPose(r, out var pp, out var kind);
+                var bodyD = v.mainBody;
+                var poseH = (Coop.CoopFrames.BodyToWorldPos(bodyD, Coop.CoopFrames.ToD(pp.Pos)) - body).magnitude;
+                var newestH = (Coop.CoopFrames.BodyToWorldPos(bodyD, Coop.CoopFrames.ToD(nw.Pos)) - body).magnitude;
+                var rootR = ((Vector3d)v.rootPart.partTransform.position - body).magnitude;
+                rep = $"poseVsRoot={(poseH - rootR) * 100:F2} newestVsRoot={(newestH - rootR) * 100:F2} gOff={r.GroundOffset * 100:F2} n={r.Buffer.Count} " + $"rep ahead={Planetarium.GetUniversalTime() - nw.Ut:F3} kind={kind} newestV={nw.Vel.Length:F3} olderV={older.Vel.Length:F3} olderDt={nw.Ut - older.Ut:F3} extra={r.Extra.Length:F2} poseV={pp.Vel.Length:F3} ";
+            }
+            var parts = "";
+            {
+                var bodyW = v.mainBody;
+                Part worst = null; var worstV = Vector3d.zero; var n = 0; var sum = Vector3d.zero; var m = 0.0;
+                foreach (var p in v.parts)
+                {
+                    if (p.rb == null || p.rb.isKinematic) continue;
+                    var srf = (Vector3d)p.rb.velocity + Krakensbane.GetFrameVelocity() - Coop.CoopFrames.FrameVelocity(bodyW, p.rb.worldCenterOfMass);
+                    sum += srf * p.rb.mass; m += p.rb.mass; n++;
+                    if (worst == null || srf.magnitude > worstV.magnitude) { worst = p; worstV = srf; }
+                }
+                var rootSrf = rb != null ? (Vector3d)rb.velocity + Krakensbane.GetFrameVelocity() - Coop.CoopFrames.FrameVelocity(bodyW, rb.worldCenterOfMass) : Vector3d.zero;
+                var mean = m > 0 ? sum / m : Vector3d.zero;
+                parts = $"rootSrf={rootSrf.magnitude:F3} massMean={mean.magnitude:F3} (up {Vector3d.Dot(mean, up):F3}) worst={worst?.partInfo.title}:{worstV.magnitude:F3} rbParts={n}/{v.parts.Count} inv={bodyW.inverseRotation} kb={Krakensbane.GetFrameVelocity().magnitude:F2} ";
+            }
+            LunaLog.Log($"[CoopDev] watch {rep}{parts}cap v={cap.Vel.Length:F3} m/s spin={cap.AngVel.Length * 57.3:F2} deg/s packed={v.packed} ut={Planetarium.GetUniversalTime():F3} driving={(Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? 1 : 0)} " +
+                        $"control({v.GetReferenceTransformPart()?.partInfo.title})={(now[0] - _watchBase[0]) * 100:F2} root({v.rootPart.partInfo.title})={(now[1] - _watchBase[1]) * 100:F2} " +
+                        $"ground={(groundR - _watchGround) * 100:F2} originMoved={(FloatingOrigin.Offset - _watchOrigin).magnitude:F3} bodyMoved={(body - _watchBody).magnitude:F3} " +
+                        $"com={(now[2] - _watchBase[2]) * 100:F2} lowest({low.partInfo.title})={(now[3] - _watchBase[3]) * 100:F2} cm " +
+                        $"rootVup={(rb != null ? Vector3d.Dot((Vector3d)rb.velocity, up) : 0):F3} kinematic={(rb != null && rb.isKinematic)} mass={v.GetTotalMass():F3}");
+        }
 
         /// <summary>One track.csv row: the body-fixed pose of a loaded vessel (see <see cref="TrackHeader"/>).</summary>
         internal static string TrackRow(Vessel v, double ut)
@@ -562,6 +626,39 @@ namespace LmpClient.Systems.CoopDev
                         var contacts = v.parts.Count(p => p.GroundContact);
                         return $"{v.vesselName} parts={v.parts.Count} packed={v.packed} sit={v.situation} maxMove={maxMove:F3} m ({worst}) maxTurn={maxTurn:F2} deg " +
                                $"lowest={low.partInfo.title} {lowUp * 100:F2} cm above its as-built place; parts touching ground={contacts}";
+                    }
+                case "watch":
+                    _watchVessel = vessel;
+                    _watchBase = null;
+                    _watchSteps = arg.Length > 0 ? int.Parse(arg, CultureInfo.InvariantCulture) : 100;
+                    return $"watching {vessel.vesselName} for {_watchSteps} physics steps";
+                case "ground":
+                    {
+                        // ground [vesselId]: the vessel's lowest collider point, the surface below it (which collider, how
+                        // high above sea level) and the gap, plus the launch pad's level.
+                        var v = string.IsNullOrEmpty(arg) ? FlightGlobals.ActiveVessel : FlightGlobals.FindVessel(new Guid(arg));
+                        if (v == null || !v.loaded) return "vessel not loaded";
+                        var body = v.mainBody;
+                        var up = (Vector3)(v.CoMD - body.position).normalized;
+                        double lowAlt = double.MaxValue; Vector3 lowPoint = Vector3.zero; string lowName = "";
+                        foreach (var p in v.parts)
+                        foreach (var c in p.GetComponentsInChildren<Collider>())
+                        {
+                            if (!c.enabled || c.isTrigger || !c.gameObject.activeInHierarchy) continue;
+                            var q = c is MeshCollider mc && !mc.convex ? c.bounds.center - up * c.bounds.extents.magnitude : c.ClosestPoint(c.bounds.center - up * 100f);
+                            var alt = ((Vector3d)q - body.position).magnitude - body.Radius;
+                            if (alt < lowAlt) { lowAlt = alt; lowPoint = q; lowName = $"{p.partInfo.title}/{c.name}"; }
+                        }
+                        var hits = Physics.RaycastAll(lowPoint + up * 2f, -up, 20f, ~0, QueryTriggerInteraction.Ignore)
+                            .Where(h => FlightGlobals.GetPartUpwardsCached(h.collider.gameObject)?.vessel != v)
+                            .OrderBy(h => h.distance).ToArray();
+                        var ground = hits.Length == 0 ? "nothing below" :
+                            $"{hits[0].collider.name} ({hits[0].collider.transform.root.name}, layer {hits[0].collider.gameObject.layer}) at " +
+                            $"{(((Vector3d)hits[0].point - body.position).magnitude - body.Radius):F3} m";
+                        var gap = hits.Length == 0 ? double.NaN : lowAlt - (((Vector3d)hits[0].point - body.position).magnitude - body.Radius);
+                        var pad = ScenarioUpgradeableFacilities.GetFacilityLevel("SpaceCenter/LaunchPad");
+                        return $"{v.vesselName} packed={v.packed} lowest {lowName} at {lowAlt:F3} m; below: {ground}; gap {gap * 100:F1} cm; " +
+                               $"pad level {pad:F2}; contacts={v.parts.Count(p => p.GroundContact)}";
                     }
                 case "contracts":
                     {
