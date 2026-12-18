@@ -6,6 +6,7 @@ using LmpCommon.Message.Interface;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 
 namespace LmpClient.Systems.Coop
@@ -15,6 +16,11 @@ namespace LmpClient.Systems.Coop
     /// whole plan a few times a second while it changes; the other game rebuilds the same nodes. LMP's own way (the
     /// whole ship resent on each change) is switched off while co-op runs: the other game ignores ship data for a
     /// vessel it is replaying, and only the update-lock owner could send it.
+    ///
+    /// A plan belongs to its vessel and lives where KSP keeps it: in the conic solver of the vessel this game flies,
+    /// and in the stored flight plan of any other vessel (KSP loads that into the solver when the vessel becomes the
+    /// active one, and saves it with the game). A solver loads its stored nodes one per frame after it is attached;
+    /// until it has, what it holds is not the vessel's plan and is neither sent nor changed.
     /// </summary>
     public static class CoopManeuverSync
     {
@@ -37,7 +43,7 @@ namespace LmpClient.Systems.Coop
         }
 
         private static readonly ConcurrentQueue<Plan> Incoming = new ConcurrentQueue<Plan>();
-        /// <summary>Plans received for vessels that have no conic solver here yet (not the active vessel).</summary>
+        /// <summary>Plans received for vessels that are not here yet, or whose solver is still loading its nodes.</summary>
         private static readonly Dictionary<Guid, Plan> Pending = new Dictionary<Guid, Plan>();
         /// <summary>The plan both games agree on per vessel: what we last sent or applied.</summary>
         private static readonly Dictionary<Guid, List<Node>> Known = new Dictionary<Guid, List<Node>>();
@@ -112,15 +118,13 @@ namespace LmpClient.Systems.Coop
                 foreach (var plan in Pending.Values)
                 {
                     var vessel = FlightGlobals.FindVessel(plan.VesselId);
-                    if (vessel == null || !vessel.loaded || vessel.patchedConicSolver == null) continue;
-                    if (vessel.isEVA)
-                    {
-                        (done ?? (done = new List<Guid>())).Add(plan.VesselId);
-                        continue;
-                    }
+                    if (vessel == null) continue;
+                    var solver = vessel == FlightGlobals.ActiveVessel ? vessel.patchedConicSolver : null;
+                    if (solver != null && !PlanLoaded(solver)) continue;
                     try
                     {
-                        Apply(vessel, plan.Nodes);
+                        if (solver != null) Apply(vessel, plan.Nodes);
+                        else Store(vessel, plan.Nodes);
                     }
                     catch (Exception e)
                     {
@@ -135,6 +139,24 @@ namespace LmpClient.Systems.Coop
             if (Time.realtimeSinceStartup - _lastSendCheck < SendInterval) return;
             _lastSendCheck = Time.realtimeSinceStartup;
             SendIfChanged(FlightGlobals.ActiveVessel);
+        }
+
+        private static readonly FieldInfo LoadListField =
+            typeof(PatchedConicSolver).GetField("flightPlanLoadList", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static PatchedConicSolver _loadedSolver;
+
+        /// <summary>
+        /// The solver holds its vessel's whole plan: KSP has added every node it loaded from the stored flight plan
+        /// (one per frame, after the solver is attached when the vessel becomes the active one).
+        /// </summary>
+        private static bool PlanLoaded(PatchedConicSolver solver)
+        {
+            if (ReferenceEquals(solver, _loadedSolver)) return true;
+            if (LoadListField?.GetValue(solver) is List<ManeuverNode> toLoad)
+                foreach (var node in toLoad)
+                    if (!solver.maneuverNodes.Contains(node)) return false;
+            _loadedSolver = solver;
+            return true;
         }
 
         private static List<Node> Read(Vessel vessel)
@@ -160,8 +182,7 @@ namespace LmpClient.Systems.Coop
 
         private static void SendIfChanged(Vessel vessel)
         {
-            // A kerbal on EVA plans nothing worth sharing: plans belong to ships.
-            if (vessel == null || vessel.isEVA || vessel.patchedConicSolver == null) return;
+            if (vessel == null || vessel.patchedConicSolver == null || !PlanLoaded(vessel.patchedConicSolver)) return;
             var current = Read(vessel);
             if (!Known.TryGetValue(vessel.id, out var known))
             {
@@ -247,6 +268,28 @@ namespace LmpClient.Systems.Coop
             Known[vessel.id] = Read(vessel);
             LastChange[vessel.id] = Time.realtimeSinceStartup;
             LunaLog.Log($"[LMP]: [Coop] Applied the maneuver plan of {vessel.vesselName}: {Describe(plan)}");
+        }
+
+        /// <summary>
+        /// The plan of a vessel this game does not fly: kept in its stored flight plan, as KSP keeps it, so the vessel
+        /// has it when it becomes the active one and a save written here has it too.
+        /// </summary>
+        private static void Store(Vessel vessel, List<Node> plan)
+        {
+            LastChange[vessel.id] = Time.realtimeSinceStartup;
+            if (Known.TryGetValue(vessel.id, out var known) && Same(known, plan)) return;
+            var stored = vessel.flightPlanNode ?? (vessel.flightPlanNode = new ConfigNode("FLIGHTPLAN"));
+            stored.ClearData();
+            foreach (var n in plan)
+                new ManeuverNode { UT = n.Ut, DeltaV = n.Dv }.Save(stored.AddNode("MANEUVER"));
+            if (!vessel.loaded && vessel.protoVessel != null)
+            {
+                vessel.protoVessel.flightPlan = new ConfigNode("FLIGHTPLAN");
+                stored.CopyTo(vessel.protoVessel.flightPlan);
+            }
+            Known[vessel.id] = new List<Node>(plan);
+            LastChange[vessel.id] = Time.realtimeSinceStartup;
+            LunaLog.Log($"[LMP]: [Coop] Stored the maneuver plan of {vessel.vesselName} (not flown here): {Describe(plan)}");
         }
 
         private static string Describe(List<Node> nodes)

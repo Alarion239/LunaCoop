@@ -98,7 +98,7 @@ namespace LmpClient.Systems.VesselPositionSys
             foreach (var keyVal in CurrentVesselUpdate)
             {
                 //LunaCoop: vessels drawn from the co-op motion stream are placed by CoopReplicaSystem
-                if (CoopReplicaSystem.Singleton.IsDriving(keyVal.Key))
+                if (CoopReplicaSystem.Singleton.PlacesVessel(keyVal.Key))
                 {
                     keyVal.Value.KeepOnlyNewest();
                     continue;
@@ -198,7 +198,7 @@ namespace LmpClient.Systems.VesselPositionSys
         public bool VesselHavePositionUpdatesQueued(Guid vesselId)
         {
             //LunaCoop: a vessel drawn from the co-op stream moves by physics velocities, so KSP must track its orbit
-            if (CoopReplicaSystem.Singleton.IsDriving(vesselId)) return false;
+            if (CoopReplicaSystem.Singleton.PlacesVessel(vesselId)) return false;
 
             if (TargetVesselUpdateQueue.TryGetValue(vesselId, out var positionQueue))
             {

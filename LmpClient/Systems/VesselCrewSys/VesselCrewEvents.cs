@@ -45,6 +45,8 @@ namespace LmpClient.Systems.VesselCrewSys
         /// </summary>
         public void OnCrewModified(Vessel vessel)
         {
+            //LunaCoop: the other game's crew change, applied here from its copy of the vessel: theirs to send, not ours
+            if (Coop.CoopInPlaceUpdate.Applying) return;
             if (!vessel.isEVA && LockSystem.LockQuery.UnloadedUpdateLockBelongsToPlayer(vessel.id, SettingsSystem.CurrentSettings.PlayerName))
                 VesselProtoSystem.Singleton.MessageSender.SendVesselMessage(vessel, true, "Crew modified");
         }

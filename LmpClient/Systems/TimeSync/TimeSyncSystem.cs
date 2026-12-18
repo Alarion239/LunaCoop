@@ -271,7 +271,7 @@ namespace LmpClient.Systems.TimeSync
         /// <summary>
         /// Here we adjust the GAME timescale and make the game goes faster or slower
         /// </summary>
-        /// <summary>True if this game is simulating (not replaying) an unpacked vessel it holds the update lock for.</summary>
+        /// <summary>True if this game is simulating (not replaying) an unpacked vessel it flies (or is handing over).</summary>
         private static bool SimulatingOwnVesselInPhysics()
         {
             if (!HighLogic.LoadedSceneIsFlight) return false;
@@ -279,7 +279,8 @@ namespace LmpClient.Systems.TimeSync
             foreach (var v in FlightGlobals.VesselsLoaded)
             {
                 if (v == null || v.packed) continue;
-                if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me)) continue;
+                // Flying it, or still flying it while the other player's stream takes over after a hand-over.
+                if (!LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me) && !Coop.CoopReplicaSystem.Singleton.InHandover(v.id)) continue;
                 if (Coop.CoopReplicaSystem.Singleton.IsDriving(v.id)) continue;
                 return true;
             }

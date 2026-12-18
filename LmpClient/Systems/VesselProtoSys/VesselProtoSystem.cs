@@ -64,6 +64,7 @@ namespace LmpClient.Systems.VesselProtoSys
 
             GameEvents.OnTriggeredDataTransmission.Add(VesselProtoEvents.TriggeredDataTransmission);
             GameEvents.OnExperimentStored.Add(VesselProtoEvents.ExperimentStored);
+            GameEvents.OnExperimentDeployed.Add(VesselProtoEvents.ExperimentDeployed);
             ExperimentEvent.onExperimentReset.Add(VesselProtoEvents.ExperimentReset);
 
             PartEvent.onPartDecoupled.Add(VesselProtoEvents.PartDecoupled);
@@ -87,6 +88,7 @@ namespace LmpClient.Systems.VesselProtoSys
 
             GameEvents.OnTriggeredDataTransmission.Remove(VesselProtoEvents.TriggeredDataTransmission);
             GameEvents.OnExperimentStored.Remove(VesselProtoEvents.ExperimentStored);
+            GameEvents.OnExperimentDeployed.Remove(VesselProtoEvents.ExperimentDeployed);
             ExperimentEvent.onExperimentReset.Remove(VesselProtoEvents.ExperimentReset);
 
             PartEvent.onPartDecoupled.Remove(VesselProtoEvents.PartDecoupled);
@@ -323,6 +325,11 @@ namespace LmpClient.Systems.VesselProtoSys
                             SafePartCount(protoVessel),
                             reason: "UpdateProtoInPlace returned false (falling through to destructive reload)");
                     }
+
+                    //LunaCoop: a vessel loaded here with the same parts takes the copy's crew and science in place
+                    //instead of being destroyed and rebuilt (see CoopInPlaceUpdate).
+                    if (existingVessel != null && Coop.CoopInPlaceUpdate.TryApply(existingVessel, protoVessel))
+                        continue;
 
                     //Expensive path -- count it against the per-tick budget. We
                     //decrement even on Failed / UnchangedEarlyOut because the cost of

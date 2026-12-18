@@ -71,7 +71,6 @@ namespace LmpClient.Systems.Coop
             public bool SeatPilot;
             public float ReconnectAt;
             public float SeatSince = -1f;
-            public float SpaceCenterSince = -1f;
             public float Started;
             /// <summary>"VAB" or "SPH": this game opens the editor with the craft of <see cref="EditorVessel"/>.</summary>
             public string Editor;
@@ -438,16 +437,6 @@ namespace LmpClient.Systems.Coop
             }
 
             if (MainSystem.NetworkState < ClientState.Running || HighLogic.LoadedScene != GameScenes.SPACECENTER) return;
-
-            // KSP loads the contract list a few frames into the Space Center (more in a big career), and on every
-            // scene change it saves whatever list it has: leaving for the editor or a ship before that saved an
-            // empty list, and the shared save's contracts were gone for good. Wait for them (not forever).
-            if (r.SpaceCenterSince < 0) r.SpaceCenterSince = Time.realtimeSinceStartup;
-            if (HighLogic.CurrentGame?.Mode == Game.Modes.CAREER && !Contracts.ContractSystem.loaded)
-            {
-                if (Time.realtimeSinceStartup - r.SpaceCenterSince < 30f) return;
-                LunaLog.LogWarning("[Coop] Contracts still not loaded after 30 s; leaving the Space Center anyway");
-            }
 
             if (r.Editor != null)
             {

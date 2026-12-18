@@ -234,7 +234,7 @@ namespace LmpClient.Systems.VesselFlightStateSys
         {
             if (!Enabled || !FlightStateSystemReady) return;
             //LunaCoop: the co-op cockpit stream drives this vessel's controls
-            if (CoopReplicaSystem.Singleton.IsDriving(id)) return;
+            if (CoopReplicaSystem.Singleton.PlacesVessel(id)) return;
 
             if (CurrentFlightState.TryGetValue(id, out var value))
             {

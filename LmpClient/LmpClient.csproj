@@ -178,6 +178,7 @@
     <Compile Include="Harmony\ContractSystem_LoadContract.cs" />
     <Compile Include="Harmony\ContractSystem_OnAwake.cs" />
     <Compile Include="Harmony\ContractSystem_OnLoad.cs" />
+    <Compile Include="Harmony\ContractSystem_SaveWhileLoading.cs" />
     <Compile Include="Harmony\FlightDriver_SetStartupNewVessel.cs" />
     <Compile Include="Harmony\FlightDriver_Start.cs" />
     <Compile Include="Harmony\FlightResultsDialog_SetupGUI.cs" />
@@ -591,6 +592,7 @@
     <Compile Include="Systems\Coop\CoopLinkWatch.cs" />
     <Compile Include="Systems\Coop\CoopSessionLog.cs" />
     <Compile Include="Systems\Coop\CoopManeuverSync.cs" />
+    <Compile Include="Systems\Coop\CoopInPlaceUpdate.cs" />
     <Compile Include="Systems\Coop\CoopReplicaContacts.cs" />
     <Compile Include="Systems\Coop\CoopPartActions.cs" />
     <Compile Include="Systems\Coop\CoopOrbitSync.cs" />

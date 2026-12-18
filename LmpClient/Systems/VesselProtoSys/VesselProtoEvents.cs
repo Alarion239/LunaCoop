@@ -106,6 +106,28 @@ namespace LmpClient.Systems.VesselProtoSys
         }
 
         /// <summary>
+        /// LunaCoop: triggered when an experiment gathers its data (KSP fires this as the experiment finishes running).
+        /// The experiment now holds data and can't be run again until it is reset or emptied; the other game must
+        /// know that too, so the ship goes out like after any other science change.
+        /// </summary>
+        public void ExperimentDeployed(ScienceData science)
+        {
+            if (science == null || VesselCommon.IsSpectating && !Coop.CoopReplicaSystem.CoopActive) return;
+            Vessel holder = null;
+            foreach (var v in FlightGlobals.VesselsLoaded)
+            {
+                if (v == null) continue;
+                foreach (var p in v.parts)
+                    if (p != null && p.flightID == science.container) { holder = v; break; }
+                if (holder != null) break;
+            }
+            holder = holder ?? FlightGlobals.ActiveVessel;
+            if (holder == null) return;
+            LunaLog.Log($"Detected an experiment run ({science.title}). Sending vessel definition to the server");
+            SendScienceChange(holder, "Experiment run");
+        }
+
+        /// <summary>
         /// Triggered when resetting a experiment. Science experiment is stored in the vessel so send the definition to the server
         /// </summary>
         public void ExperimentReset(Vessel data)
@@ -118,17 +140,15 @@ namespace LmpClient.Systems.VesselProtoSys
         }
 
         /// <summary>
-        /// LunaCoop: how long after a science change its ship is sent. KSP resets an experiment in a coroutine that
-        /// first plays the closing animation; the event fires as it starts, so a ship sent at once still showed the
-        /// experiment run, and that stale copy undid the reset in the other game.
+        /// LunaCoop: changes to a ship's science that come within this time of each other go out as one copy of the
+        /// ship. Collecting or resetting a whole ship fires one event per experiment, and every copy makes the
+        /// other game rebuild the ship, perhaps the one it is sitting in.
         /// </summary>
-        private const float CoopScienceSendDelay = 2.5f;
+        private const float CoopScienceSendDelay = 0.5f;
 
         /// <summary>
-        /// Sends the ship whose science changed. In co-op: once per burst (collecting or resetting a whole ship fires
-        /// one event per experiment, and each copy made the other game rebuild the ship it may be sitting in), after
-        /// the change is complete, the ship that holds the experiment (not the kerbal who reset it from outside), and
-        /// only from the game that simulates that ship. The other game's resets reach it as part actions
+        /// Sends the ship whose science changed. In co-op: once per burst of changes, the ship that holds the
+        /// experiment (not the kerbal who reset it from outside), and only from the game that simulates that ship. The other game's resets reach it as part actions
         /// (<see cref="Coop.CoopPartActions"/>), and it sends the result.
         /// </summary>
         private void SendScienceChange(Vessel vessel, string reason)

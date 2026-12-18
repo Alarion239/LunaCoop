@@ -88,6 +88,13 @@ namespace LmpCommon.Coop
 
         public Quatd Conjugate => new Quatd(-X, -Y, -Z, W);
 
+        /// <summary>The vector <paramref name="v"/> turned by this (unit) rotation: q v q*.</summary>
+        public Vec3d Rotate(Vec3d v)
+        {
+            var r = this * new Quatd(v.X, v.Y, v.Z, 0) * Conjugate;
+            return new Vec3d(r.X, r.Y, r.Z);
+        }
+
         /// <summary>
         /// Average angular velocity (rad/s, world frame, applied on the left like <see cref="AxisAngle"/>) that turns
         /// <paramref name="from"/> into <paramref name="to"/> in <paramref name="dt"/> seconds.

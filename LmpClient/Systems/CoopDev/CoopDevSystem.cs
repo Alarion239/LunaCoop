@@ -35,7 +35,7 @@ namespace LmpClient.Systems.CoopDev
             SetupRoutine(new RoutineDefinition(0, RoutineExecution.LateUpdate, Coop.CoopSessionLog.SessionTrack));
         }
 
-        internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva,apA,peA";
+        internal const string TrackHeader = "ut,vessel,body,x,y,z,qx,qy,qz,qw,driving,packed,realtime,kind,delayMs,newestAgeMs,count,lateInsertThisFrame,frame,appliedGap,eva,apA,peA,asleep,kinematic";
 
         /// <summary>One track.csv row: the body-fixed pose of a loaded vessel (see <see cref="TrackHeader"/>).</summary>
         internal static string TrackRow(Vessel v, double ut)
@@ -48,7 +48,21 @@ namespace LmpClient.Systems.CoopDev
                 r.x.ToString("F6", inv), r.y.ToString("F6", inv), r.z.ToString("F6", inv), r.w.ToString("F6", inv),
                 Coop.CoopReplicaSystem.Singleton.IsDriving(v.id) ? "1" : "0", v.packed ? "1" : "0",
                 Time.realtimeSinceStartup.ToString("F4", inv), ReplicaDiag(v.id, ut), AppliedGap(v, p), EvaState(v),
-                v.orbit != null ? v.orbit.ApA.ToString("F1", inv) : "", v.orbit != null ? v.orbit.PeA.ToString("F1", inv) : "");
+                v.orbit != null ? v.orbit.ApA.ToString("F1", inv) : "", v.orbit != null ? v.orbit.PeA.ToString("F1", inv) : "",
+                Bodies(v, true).ToString(inv), Bodies(v, false).ToString(inv));
+        }
+
+        /// <summary>How many of the vessel's part rigidbodies are asleep (or kinematic).</summary>
+        private static int Bodies(Vessel v, bool asleep)
+        {
+            var n = 0;
+            foreach (var part in v.parts)
+            {
+                var rb = part != null ? part.rb : null;
+                if (rb == null) continue;
+                if (asleep ? rb.IsSleeping() : rb.isKinematic) n++;
+            }
+            return n;
         }
 
         /// <summary>The status snapshot (also written to the harness's coop-status.txt).</summary>
@@ -252,9 +266,9 @@ namespace LmpClient.Systems.CoopDev
                         }
                         return "no crew";
                     }
-                case "kerbalcontacts":
+                case "replicacontacts":
                     Coop.CoopReplicaContacts.Enabled = arg != "off";
-                    return "drawn kerbals separated from vessels: " + Coop.CoopReplicaContacts.Enabled;
+                    return "lighter drawn vessels pass through heavier local ones: " + Coop.CoopReplicaContacts.Enabled;
                 case "contacts":
                     {
                         // contacts <vesselId> <vesselId>: how many of the two vessels' solid collider pairs the physics
@@ -400,6 +414,63 @@ namespace LmpClient.Systems.CoopDev
                 case "revert":
                     FlightDriver.RevertToLaunch();
                     return "revert to launch requested";
+                case "flex":
+                    {
+                        // flex [vesselId]: how far the parts are from the vessel's as-built layout (what a drawn vessel
+                        // is forced into), measured from the root part.
+                        var v = string.IsNullOrEmpty(arg) ? FlightGlobals.ActiveVessel : FlightGlobals.FindVessel(new Guid(arg));
+                        if (v == null || !v.loaded || v.rootPart == null) return "vessel not loaded";
+                        var root = v.rootPart;
+                        var rootRot = root.partTransform.rotation;
+                        var rootOrgRotInv = Quaternion.Inverse(root.orgRot);
+                        double maxMove = 0, maxTurn = 0;
+                        string worst = "";
+                        foreach (var p in v.parts)
+                        {
+                            var built = root.partTransform.position + rootRot * (rootOrgRotInv * (p.orgPos - root.orgPos));
+                            var builtRot = rootRot * (rootOrgRotInv * p.orgRot);
+                            var move = (p.partTransform.position - built).magnitude;
+                            var turn = Quaternion.Angle(p.partTransform.rotation, builtRot);
+                            if (move > maxMove) { maxMove = move; worst = p.partInfo.title; }
+                            if (turn > maxTurn) maxTurn = turn;
+                        }
+                        return $"{v.vesselName} parts={v.parts.Count} packed={v.packed} sit={v.situation} maxMove={maxMove:F3} m ({worst}) maxTurn={maxTurn:F2} deg";
+                    }
+                case "contracts":
+                    {
+                        var cs = Contracts.ContractSystem.Instance;
+                        if (cs == null) return $"no contract system (loaded={Contracts.ContractSystem.loaded})";
+                        return $"loaded={Contracts.ContractSystem.loaded} contracts={cs.Contracts.Count} finished={cs.ContractsFinished.Count} " +
+                               $"active={cs.Contracts.Count(c => c.ContractState == Contracts.Contract.State.Active)}";
+                    }
+                case "map":
+                    if (arg == "off") MapView.ExitMapView(); else MapView.EnterMapView();
+                    return "map " + (arg == "off" ? "off" : "on");
+                case "node":
+                    {
+                        // node add <seconds ahead> <prograde m/s> | node clear  (active vessel)
+                        // node list [vesselId]: the maneuver nodes KSP holds for that vessel (default: active)
+                        var a = arg.Split(' ');
+                        var v = FlightGlobals.ActiveVessel;
+                        if (a[0] == "list" && a.Length > 1) v = FlightGlobals.FindVessel(new Guid(a[1]));
+                        var solver = v?.patchedConicSolver;
+                        var stored = v?.flightPlanNode?.GetNodes("MANEUVER").Length ?? -1;
+                        if (solver == null) return v == null ? "no vessel" : $"{v.vesselName} active={v == FlightGlobals.ActiveVessel} no solver, stored plan={stored} node(s)";
+                        if (a[0] == "add")
+                        {
+                            var node = solver.AddManeuverNode(Planetarium.GetUniversalTime() + double.Parse(a[1], CultureInfo.InvariantCulture));
+                            node.DeltaV = new Vector3d(0, 0, double.Parse(a[2], CultureInfo.InvariantCulture));
+                            solver.UpdateFlightPlan();
+                        }
+                        else if (a[0] == "clear")
+                        {
+                            for (var i = solver.maneuverNodes.Count - 1; i >= 0; i--) solver.RemoveManeuverNode(solver.maneuverNodes[i]);
+                        }
+                        var gizmos = 0;
+                        foreach (var n in solver.maneuverNodes) if (n.attachedGizmo != null || n.scaledSpaceTarget != null) gizmos++;
+                        return $"{v.vesselName} active={v == FlightGlobals.ActiveVessel} nodes={solver.maneuverNodes.Count} withMapObjects={gizmos} stored={stored} " +
+                               string.Join(" ", solver.maneuverNodes.Select(n => $"[T{n.UT - Planetarium.GetUniversalTime():F0} {n.DeltaV.magnitude:F1}]"));
+                    }
                 case "shot":
                     {
                         var file = Path.Combine(MainSystem.KspPath, "GameData", "LunaMultiplayer", "Data", string.IsNullOrEmpty(arg) ? "coop-shot.png" : arg);

@@ -276,14 +276,8 @@ namespace LmpClient.Systems.Coop
                 CoopFrames.Apply(v, body, CoopFrames.BeforePhysicsStep(body, pose, TimeWarp.fixedDeltaTime), true);
             }
 
-            if (continuing && v.loaded && !v.packed && replica.BodyIndex >= 0 && replica.BodyIndex < FlightGlobals.Bodies.Count &&
-                CoopReplicaSystem.Singleton.TryGetPresentPose(replica, out var atNow, out _))
-            {
-                // The replay may or may not have placed the vessel yet in this physics step: place it once more exactly
-                // as the replay does each step and fly on from there.
-                var body = FlightGlobals.Bodies[replica.BodyIndex];
-                CoopFrames.Apply(v, body, CoopFrames.BeforePhysicsStep(body, atNow, TimeWarp.fixedDeltaTime, replica.Extra), true);
-            }
+            // Continuing from the stream: CoopReplicaSystem places the vessel where the replay had it in the physics step
+            // in which it stops drawing it, however the controls arrived (this button, or LMP's locks at an EVA).
 
             var throttle = h?.Throttle ?? CoopReplicaSystem.Singleton.GetReplica(v.id)?.Cockpit?.MainThrottle ?? 0f;
             FlightInputHandler.state.mainThrottle = throttle;

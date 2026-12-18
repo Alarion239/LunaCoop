@@ -43,7 +43,12 @@ namespace LmpClient.Systems.Coop
         public static Vector3d FrameAngularVelocity(CelestialBody body) =>
             body.inverseRotation ? Vector3d.zero : body.angularVelocity;
 
-        /// <summary>Samples a loaded vessel's root part in the body-fixed frame.</summary>
+        /// <summary>
+        /// Samples a loaded vessel in the body-fixed frame: the pose of its root part, and the motion of the whole
+        /// vessel as one rigid body, given at the root. Not the root part's own motion: a part also wobbles against
+        /// the rest of the vessel on its joints (a kerbal holding the pod's ladder shook the pod at 56 deg/s while the
+        /// rocket stood still, and the game that took the rocket over spun it at that rate until it fell over).
+        /// </summary>
         public static Snapshot Capture(Vessel vessel, double ut)
         {
             var body = vessel.mainBody;
@@ -53,7 +58,12 @@ namespace LmpClient.Systems.Coop
 
             Vector3d worldVel;
             Vector3d angVel;
-            if (root != null && root.rb != null)
+            if (!vessel.packed && TryWholeMotion(vessel, worldPos, out var velAtRoot, out var whole))
+            {
+                worldVel = velAtRoot + Krakensbane.GetFrameVelocity();
+                angVel = whole;
+            }
+            else if (root != null && root.rb != null)
             {
                 worldVel = (Vector3d)root.rb.velocity + Krakensbane.GetFrameVelocity();
                 angVel = root.rb.angularVelocity;
@@ -75,6 +85,31 @@ namespace LmpClient.Systems.Coop
                 Rot = FromQ(WorldToBodyRot(body, worldRot)),
                 AngVel = FromD(WorldToBodyDir(body, relAngVel))
             };
+        }
+
+        private static readonly RigidMotion Motion = new RigidMotion();
+
+        /// <summary>
+        /// The vessel's motion as one rigid body, from all its parts' rigidbodies (Unity world space, velocities in
+        /// the Krakensbane frame): the velocity of the point <paramref name="at"/> moving with it, and its angular
+        /// velocity.
+        /// </summary>
+        public static bool TryWholeMotion(Vessel vessel, Vector3d at, out Vector3d velAt, out Vector3d angVel)
+        {
+            velAt = angVel = Vector3d.zero;
+            Motion.Clear();
+            foreach (var part in vessel.parts)
+            {
+                var rb = part != null ? part.rb : null;
+                if (rb == null || rb.isKinematic) continue;
+                var axes = rb.rotation * rb.inertiaTensorRotation;
+                Motion.Add(rb.mass, FromD(rb.worldCenterOfMass), FromD(rb.velocity), FromD(rb.angularVelocity),
+                    Sym3.Rotated(FromD(rb.inertiaTensor), FromQ(axes)));
+            }
+            if (Motion.Count == 0 || !Motion.TrySolve(out var com, out var vel, out var ang)) return false;
+            angVel = ToD(ang);
+            velAt = ToD(vel) + Vector3d.Cross(angVel, at - ToD(com));
+            return true;
         }
 
         /// <summary>

@@ -66,6 +66,13 @@ namespace LmpClient.Systems.Coop
             public float BlendStartRealtime = -1f;
             /// <summary>The samples are this game's own (it was flying the vessel), not yet the other player's.</summary>
             public bool OwnHistory;
+            /// <summary>
+            /// Stopped being drawn because this game now flies it: at the next physics step it is placed once more where
+            /// the replay had it, and physics carries on from there.
+            /// </summary>
+            public Vessel ContinueVessel;
+            /// <summary>When this game last streamed the vessel as its pilot.</summary>
+            public float OwnSentRealtime = -1f;
             /// <summary>Realtime of the last physics frame this game placed the vessel from the stream.</summary>
             public float LastPhysicsDriveRealtime = -1f;
             public SampleKind LastKind;
@@ -140,6 +147,21 @@ namespace LmpClient.Systems.Coop
             if (!r.Driving && MainSystem.IsUnityThread) UpdateDrivingState(r);
             return r.Driving;
         }
+
+        /// <summary>
+        /// This game handed the vessel to the other player and still simulates it while their stream starts (see
+        /// <see cref="ShouldDrive"/>). Until then it is still this game's vessel in physics: LMP's own sync must not
+        /// move it and the game clock must not jump under it.
+        /// </summary>
+        public bool InHandover(Guid vesselId)
+        {
+            if (!Enabled || !Replicas.TryGetValue(vesselId, out var r) || r.Driving || !r.OwnHistory) return false;
+            if (Time.realtimeSinceStartup - r.OwnSentRealtime >= HandoverWait) return false;
+            return !LockSystem.LockQuery.UpdateLockBelongsToPlayer(vesselId, Me);
+        }
+
+        /// <summary>Co-op places this vessel (drawing it, or finishing a hand-over): LMP's position sync keeps off.</summary>
+        public bool PlacesVessel(Guid vesselId) => IsDriving(vesselId) || InHandover(vesselId);
 
         public Replica GetReplica(Guid vesselId) => Replicas.TryGetValue(vesselId, out var r) ? r : null;
 
@@ -220,15 +242,8 @@ namespace LmpClient.Systems.Coop
                 var late = r.Buffer.Count > 0 && m.Snapshot.Ut < r.Buffer.Newest.Ut;
                 if (r.Buffer.Add(m.Snapshot))
                 {
-                    if (r.OwnHistory)
-                    {
-                        // The other player's first sample after this game handed them the vessel. Their copy has
-                        // settled a little differently (a kerbal's push off, the ground): ease the vessel across to
-                        // it rather than snap.
-                        r.OwnHistory = false;
-                        if (r.Driving && r.FlyByWireVessel != null && r.FlyByWireVessel.loaded)
-                            BeginBlend(r, r.FlyByWireVessel);
-                    }
+                    // The other player's own samples from here on (this game may have been flying it until now).
+                    r.OwnHistory = false;
                     r.Delay.AddSample((now - m.Snapshot.Ut) / rate);
                     if (late)
                     {
@@ -286,7 +301,12 @@ namespace LmpClient.Systems.Coop
             }
             else if (!should && r.Driving)
             {
+                var drawn = r.FlyByWireVessel;
                 StopDriving(r);
+                // The controls came to this game (the Take control button, or LMP passing them on when the pilot left
+                // the ship): fly on from exactly where the replay had the vessel, whichever way the lock arrived.
+                if (drawn != null && drawn.loaded && !drawn.packed && LockSystem.LockQuery.UpdateLockBelongsToPlayer(r.VesselId, Me))
+                    r.ContinueVessel = drawn;
             }
         }
 
@@ -307,6 +327,11 @@ namespace LmpClient.Systems.Coop
             if (r.Buffer.Count == 0 || r.BodyIndex < 0 || r.BodyIndex >= FlightGlobals.Bodies.Count) return false;
             if (Time.realtimeSinceStartup - r.LastReceiveRealtime > StaleAfter) return false;
             if (LockSystem.LockQuery.UpdateLockBelongsToPlayer(r.VesselId, Me)) return false;
+            // Make before break: this game was flying the vessel and has handed it over. Its physics keeps the vessel
+            // moving as it was until the new pilot's first sample arrives; drawing it from this game's own last
+            // sample instead would freeze it mid-motion (and the game clock often catches up with the shared one at
+            // this moment, which makes that sample stale at once) and then snap it across.
+            if (!r.Driving && r.OwnHistory && Time.realtimeSinceStartup - r.OwnSentRealtime < HandoverWait) return false;
             vessel = FlightGlobals.FindVessel(r.VesselId);
             if (vessel == null || !vessel.loaded) return false;
             if (vessel.packed && !CanDrivePacked(vessel)) return false;
@@ -323,6 +348,9 @@ namespace LmpClient.Systems.Coop
         /// orbit, so it appears where it really is and unpacks with the right velocity. On rails warp both games
         /// propagate the same orbit, and landed vessels stay put, so those are left alone.
         /// </summary>
+        /// <summary>The longest a game that handed a vessel over keeps simulating it while the new pilot's stream starts.</summary>
+        private const float HandoverWait = 2f;
+
         private static bool CanDrivePacked(Vessel vessel) =>
             !vessel.LandedOrSplashed && (TimeWarp.CurrentRateIndex == 0 || TimeWarp.WarpMode == TimeWarp.Modes.LOW);
 
@@ -386,11 +414,35 @@ namespace LmpClient.Systems.Coop
         {
             Drive(true);
             if (!Enabled || !HighLogic.LoadedSceneIsFlight) return;
-            try { CoopReplicaContacts.Tick(Replicas); }
+            try { CoopReplicaContacts.Tick(); }
             catch (Exception e) { LunaLog.LogError($"[Coop] Error separating replica kerbals: {e}"); }
         }
 
         private void LateDrive() => Drive(false);
+
+        /// <summary>
+        /// A vessel this game was drawing and now flies: inside the physics step, put its rigidbodies once more exactly
+        /// where the replay puts them, with the replay's velocities, so that its own physics continues the motion with
+        /// no step. (Between physics steps the replay also moves the rendered transforms; starting from those, or from
+        /// rigidbodies a frame old, the vessel lurched as physics took over.)
+        /// </summary>
+        private void ContinueTakenOver(Replica r)
+        {
+            var v = r.ContinueVessel;
+            r.ContinueVessel = null;
+            if (r.Driving || !v.loaded || v.packed || !ReferenceEquals(FlightGlobals.FindVessel(r.VesselId), v)) return;
+            if (r.BodyIndex < 0 || r.BodyIndex >= FlightGlobals.Bodies.Count || !TryGetPresentPose(r, out var pose, out var kind)) return;
+            var body = FlightGlobals.Bodies[r.BodyIndex];
+            ApplyBlend(r, ref pose);
+            var before = CoopFrames.Capture(v, pose.Ut);
+            var step = CoopFrames.BeforePhysicsStep(body, pose, TimeWarp.fixedDeltaTime, r.Extra);
+            CoopFrames.Apply(v, body, step, true);
+            r.BlendStartRealtime = -1f;
+            LunaLog.Log($"[Coop] Flying {v.vesselName} on from where the stream had it ({kind}, gap {(before.Pos - pose.Pos).Length:F3} m, " +
+                        $"velocity {pose.Vel.Length:F2} m/s (was {before.Vel.Length:F2}), spin {pose.AngVel.Length * 57.3:F1} deg/s " +
+                        $"(was {before.AngVel.Length * 57.3:F1}), extra {r.Extra.Length:F2} m/s2, fixed={Time.inFixedTimeStep}, " +
+                        $"newest sample {(Planetarium.GetUniversalTime() - r.Buffer.Newest.Ut) * 1000:F0} ms old)");
+        }
 
         private void Drive(bool physics)
         {
@@ -399,6 +451,8 @@ namespace LmpClient.Systems.Coop
             {
                 // Decide here too: the frame the controls pass to another player must already be drawn from the stream.
                 if (!r.Driving) UpdateDrivingState(r);
+                // Taken over (here, or since the last physics step): continue it within this step.
+                if (physics && r.ContinueVessel != null) ContinueTakenOver(r);
                 if (!r.Driving || r.FlyByWireVessel == null) continue;
                 var vessel = r.FlyByWireVessel;
                 if (!vessel.loaded) continue;
@@ -629,6 +683,7 @@ namespace LmpClient.Systems.Coop
             own.Buffer.Add(s);
             own.Buffer.Trim(ut - 2.0);
             own.OwnHistory = true;
+            own.OwnSentRealtime = Time.realtimeSinceStartup;
             own.LastReceiveRealtime = Time.realtimeSinceStartup;
 
             var data = MessageFactory.CreateNewMessageData<VesselCoopMotionMsgData>();
