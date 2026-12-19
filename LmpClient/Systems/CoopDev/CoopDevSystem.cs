@@ -614,6 +614,23 @@ namespace LmpClient.Systems.CoopDev
                             if (part.rb != null) part.rb.AddForce(dv, ForceMode.VelocityChange);
                         return "pushed " + dv.magnitude.ToString("F1", inv) + " m/s";
                     }
+                case "pushaway":
+                    {
+                        // pushaway <m/s> <up m/s>: push the active vessel level away from the nearest other loaded vessel.
+                        var a = arg.Split(' ');
+                        var inv = CultureInfo.InvariantCulture;
+                        Vessel nearest = null;
+                        foreach (var other in FlightGlobals.VesselsLoaded)
+                            if (other != null && other != vessel && (nearest == null || (other.CoMD - vessel.CoMD).sqrMagnitude < (nearest.CoMD - vessel.CoMD).sqrMagnitude))
+                                nearest = other;
+                        if (nearest == null) return "nothing near";
+                        var up = (Vector3)(vessel.CoMD - vessel.mainBody.position).normalized;
+                        var away = Vector3.ProjectOnPlane((Vector3)(vessel.CoMD - nearest.CoMD), up).normalized;
+                        var dv = away * float.Parse(a[0], inv) + up * float.Parse(a.Length > 1 ? a[1] : "0", inv);
+                        foreach (var part in vessel.parts)
+                            if (part.rb != null) part.rb.AddForce(dv, ForceMode.VelocityChange);
+                        return $"pushed {dv.magnitude.ToString("F1", inv)} m/s away from {nearest.vesselName}";
+                    }
                 case "sasmode":
                     vessel.Autopilot.SetMode((VesselAutopilot.AutopilotMode)Enum.Parse(typeof(VesselAutopilot.AutopilotMode), arg, true));
                     return "sas mode " + vessel.Autopilot.Mode;
