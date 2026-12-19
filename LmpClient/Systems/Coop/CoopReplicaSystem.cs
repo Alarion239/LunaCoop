@@ -13,6 +13,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using UnityEngine;
 
 namespace LmpClient.Systems.Coop
@@ -898,7 +899,10 @@ namespace LmpClient.Systems.Coop
             var inv = CultureInfo.InvariantCulture;
             lock (CoopDev.CoopDevSystem.Extra)
             {
-                CoopDev.CoopDevSystem.Extra.Clear();
+                // Only this system's own lines: clearing all of them wiped the editor's status for a moment every second,
+                // and a status file written in that moment lacked it.
+                foreach (var key in CoopDev.CoopDevSystem.Extra.Keys.Where(k => k.StartsWith("replica ")).ToList())
+                    CoopDev.CoopDevSystem.Extra.Remove(key);
                 foreach (var r in Replicas.Values)
                 {
                     CoopDev.CoopDevSystem.Extra[$"replica {r.VesselId}"] =
