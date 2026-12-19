@@ -86,6 +86,37 @@ namespace LmpClient.Systems.CoopDev
                 $"frame velocity {Coop.CoopFrames.FrameVelocity(b, av.CoMD).magnitude:F1} m/s, krakensbane {Krakensbane.GetFrameVelocity().magnitude:F1} m/s");
         }
 
+        /// <summary>
+        /// Harness "dockingline": closes in along the target port's axis as a pilot does with RCS, up to where the
+        /// ports' magnets take over (0.4 m); from there KSP docks the ships, or not.
+        /// </summary>
+        private static System.Collections.IEnumerator SteerToPort(Vessel ship, Vessel target, Transform ours, Transform theirs, float speed)
+        {
+            var wait = new WaitForFixedUpdate();
+            var last = Vector3.zero;
+            for (var i = 0; i < 3000; i++)
+            {
+                yield return wait;
+                if (ship == null || target == null || ours == null || theirs == null || ship.packed || target.packed) break;
+                var offset = ours.position - theirs.position;
+                if (offset.magnitude < 0.4f)
+                {
+                    Log($"dockingline: ports {offset.magnitude:F2} m apart, facing {Vector3.Dot(ours.forward, -theirs.forward):F4}, left to the magnets");
+                    yield break;
+                }
+                if (i > 0)
+                {
+                    var axis = theirs.forward;
+                    var aside = Vector3.ProjectOnPlane(offset, axis);
+                    var change = Vector3.ClampMagnitude(-axis * speed - aside - (offset - last) / TimeWarp.fixedDeltaTime, 0.05f);
+                    foreach (var part in ship.parts)
+                        if (part.rb != null) part.rb.AddForce(change, ForceMode.VelocityChange);
+                }
+                last = offset;
+            }
+            Log("dockingline: never got there");
+        }
+
         private static int _watchSteps;
         private static Vessel _watchVessel;
         private static double[] _watchBase;
@@ -598,6 +629,53 @@ namespace LmpClient.Systems.CoopDev
                         var up = (target.CoMD - target.mainBody.position).normalized;
                         FlightGlobals.fetch.SetShipOrbitRendezvous(target, up * double.Parse(a[1], CultureInfo.InvariantCulture), Vector3d.zero);
                         return "placed by " + target.vesselName;
+                    }
+                case "dockingline":
+                    {
+                        // dockingline <vesselId> <metres> <m/s>: turn and move the active vessel so that its docking port
+                        // faces the target's from that distance, closing in at that speed.
+                        var a = arg.Split(' ');
+                        var inv = CultureInfo.InvariantCulture;
+                        var target = FlightGlobals.FindVessel(new Guid(a[0]));
+                        if (target == null || !target.loaded || target.packed || vessel.packed) return "target not in physics";
+                        var ours = vessel.FindPartModuleImplementing<ModuleDockingNode>()?.nodeTransform;
+                        var theirs = target.FindPartModuleImplementing<ModuleDockingNode>()?.nodeTransform;
+                        if (ours == null || theirs == null) return "no docking ports";
+                        var turn = Quaternion.FromToRotation(ours.forward, -theirs.forward);
+                        var pivot = ours.position;
+                        var goal = theirs.position + theirs.forward * float.Parse(a[1], inv);
+                        var vel = target.rootPart.rb.velocity;
+                        foreach (var part in vessel.parts)
+                        {
+                            if (part.rb == null || part.physicalSignificance != Part.PhysicalSignificance.FULL) continue;
+                            part.partTransform.SetPositionAndRotation(goal + turn * (part.partTransform.position - pivot), turn * part.partTransform.rotation);
+                            part.rb.position = part.partTransform.position;
+                            part.rb.rotation = part.partTransform.rotation;
+                            part.rb.velocity = vel;
+                            part.rb.angularVelocity = Vector3.zero;
+                        }
+                        MainSystem.Singleton.StartCoroutine(SteerToPort(vessel, target, ours, theirs, float.Parse(a[2], inv)));
+                        return $"lined up with {target.vesselName}'s docking port";
+                    }
+                case "undock":
+                    {
+                        // undock: the port's own "Undock" button, on the first docked port of the active vessel.
+                        var docked = vessel.FindPartModulesImplementing<ModuleDockingNode>().Find(p => p.state != null && p.state.StartsWith("Docked") && p.Events["Undock"].active);
+                        if (docked == null) return "nothing docked";
+                        docked.Undock();
+                        return "undocked";
+                    }
+                case "ports":
+                    {
+                        // ports: the docking ports in physics range, as KSP has them.
+                        var lines = new List<string>();
+                        foreach (var v in FlightGlobals.VesselsLoaded)
+                            foreach (var port in v.FindPartModulesImplementing<ModuleDockingNode>())
+                                lines.Add($"{v.vesselName}: state '{port.state}' fsm {(port.fsm == null ? "none" : port.fsm.Started ? port.fsm.currentStateName : "not started")} " +
+                                          $"listed {v.dockingPorts.Contains(port)} enabled {port.isEnabled}/{port.enabled} other {port.otherNode?.vessel?.vesselName ?? "-"} packed {v.packed} " +
+                                          $"types [{string.Join(",", new List<string>(port.nodeTypes).ToArray())}] gendered {port.gendered} snap {port.snapRotation}/{port.snapOffset} " +
+                                          $"range {port.acquireRange} fwd {port.acquireMinFwdDot} roll {port.acquireMinRollDot} physicsless {HarmonyLib.Traverse.Create(port).Field("physicsLessMode").GetValue()} found {port.FindNodeApproaches()?.vessel?.vesselName ?? "-"}");
+                        return lines.Count == 0 ? "no ports" : string.Join(" | ", lines.ToArray());
                     }
                 case "approach":
                     {

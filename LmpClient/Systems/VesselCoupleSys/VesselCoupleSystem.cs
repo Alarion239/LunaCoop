@@ -1,6 +1,7 @@
 ﻿using LmpClient.Base;
 using LmpClient.Events;
 using LmpClient.Systems.TimeSync;
+using LmpCommon.Message.Data.Vessel;
 using System;
 using System.Collections.Concurrent;
 
@@ -66,6 +67,27 @@ namespace LmpClient.Systems.VesselCoupleSys
         #endregion
 
         #region Public methods
+
+        /// <summary>
+        /// A docking that involves this vessel has arrived and is yet to be applied. Every kind of message has its own
+        /// queue, so what was sent after the docking (the joined ship's data, the removal of the vessel that became
+        /// part of it) can be read before it.
+        /// </summary>
+        public bool IsPending(Guid vesselId) => AnyPending((dominant, weak) => dominant == vesselId || weak == vesselId);
+
+        /// <summary>A docking that makes this vessel part of another one has arrived and is yet to be applied.</summary>
+        public bool WillBeCoupled(Guid weakVesselId) => AnyPending((dominant, weak) => weak == weakVesselId);
+
+        private bool AnyPending(Func<Guid, Guid, bool> involves)
+        {
+            foreach (var msg in MessageHandler.IncomingMessages)
+                if (msg.Data is VesselCoupleMsgData data && involves(data.VesselId, data.CoupledVesselId)) return true;
+
+            foreach (var queue in VesselCouples.Values)
+                if (queue.Any(c => involves(c.VesselId, c.CoupledVesselId))) return true;
+
+            return false;
+        }
 
         /// <summary>
         /// Removes a vessel from the system

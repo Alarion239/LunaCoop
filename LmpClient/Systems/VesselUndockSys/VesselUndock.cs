@@ -53,7 +53,14 @@ namespace LmpClient.Systems.VesselUndockSys
                     VesselUndockSystem.Singleton.IgnoreEvents = true;
 
                     Coop.CoopReplicaSystem.Singleton.PlaceNow(protoPart.partRef.vessel);
+                    //Which ports these are must be read before the parts come apart
+                    var port = protoPart.partRef.FindModulesImplementing<ModuleDockingNode>()
+                        .FirstOrDefault(n => n.otherNode != null && n.otherNode.part == protoPart.partRef.parent);
+                    var otherPort = port != null ? port.otherNode : null;
+
                     protoPart.partRef.Undock(DockedInfo);
+                    ReleasePorts(port, otherPort);
+
                     if (VesselLoader.AdoptSplitPiece(protoPart.partRef.vessel, NewVesselId, "Remote undock"))
                     {
                         LockSystem.Singleton.FireVesselLocksEvents(NewVesselId);
@@ -68,6 +75,17 @@ namespace LmpClient.Systems.VesselUndockSys
                     VesselUndockSystem.Singleton.ManuallyUndockingVesselId = Guid.Empty;
                 }
             }
+        }
+
+        /// <summary>
+        /// The second half of KSP's ModuleDockingNode.Undock: Part.Undock only separates the parts, the ports are let
+        /// go afterwards. Without it they stayed "docked" to each other here and could never dock again in this game.
+        /// </summary>
+        private static void ReleasePorts(ModuleDockingNode port, ModuleDockingNode otherPort)
+        {
+            if (port == null || otherPort == null) return;
+            if (port.fsm != null && port.fsm.Started) port.fsm.RunEvent(port.on_undock);
+            if (otherPort.fsm != null && otherPort.fsm.Started) otherPort.OnOtherNodeUndock();
         }
     }
 }

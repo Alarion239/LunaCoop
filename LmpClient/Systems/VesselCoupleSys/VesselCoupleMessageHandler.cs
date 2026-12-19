@@ -1,5 +1,6 @@
 ﻿using LmpClient.Base;
 using LmpClient.Base.Interface;
+using LmpClient.Systems.Coop;
 using LmpClient.Systems.TimeSync;
 using LmpClient.Systems.VesselRemoveSys;
 using LmpClient.Systems.Warp;
@@ -45,7 +46,9 @@ namespace LmpClient.Systems.VesselCoupleSys
                     queue.Clear();
                 }
 
-                if (msgData.GameTime <= TimeSyncSystem.UniversalTime)
+                //In co-op both games share one clock: a docking the other game reports has happened, however the two
+                //clocks differ by some milliseconds at this moment.
+                if (CoopReplicaSystem.CoopActive || msgData.GameTime <= TimeSyncSystem.UniversalTime)
                 {
                     VesselCouple.ProcessCouple(msgData);
                 }

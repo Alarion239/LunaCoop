@@ -331,7 +331,7 @@ namespace LmpClient.Systems.Coop
 
         private void UpdateDrivingState(Replica r)
         {
-            var should = ShouldDrive(r, out var vessel);
+            var should = ShouldDrive(r, out var vessel, out var why);
             if (should && !r.Driving)
             {
                 r.Driving = true;
@@ -348,6 +348,7 @@ namespace LmpClient.Systems.Coop
             else if (!should && r.Driving)
             {
                 var drawn = r.FlyByWireVessel;
+                LunaLog.Log($"[Coop] {r.VesselId}: no longer drawn because {why}");
                 StopDriving(r);
                 RecheckImmortal(drawn);
                 // The controls came to this game (the Take control button, or LMP passing them on when the pilot left
@@ -459,39 +460,44 @@ namespace LmpClient.Systems.Coop
             r.Driving = false;
         }
 
-        private bool ShouldDrive(Replica r, out Vessel vessel)
+        private bool ShouldDrive(Replica r, out Vessel vessel, out string why)
         {
             vessel = null;
-            if (!CoopActive || !HighLogic.LoadedSceneIsFlight) return false;
-            if (r.Buffer.Count == 0 || r.BodyIndex < 0 || r.BodyIndex >= FlightGlobals.Bodies.Count) return false;
-            if (Time.realtimeSinceStartup - r.LastReceiveRealtime > StaleAfter) return false;
-            if (LockSystem.LockQuery.UpdateLockBelongsToPlayer(r.VesselId, Me)) return false;
+            why = null;
+            if (!CoopActive || !HighLogic.LoadedSceneIsFlight) { why = $"not in co-op flight"; return false; }
+            if (r.Buffer.Count == 0 || r.BodyIndex < 0 || r.BodyIndex >= FlightGlobals.Bodies.Count) { why = $"no samples"; return false; }
+            if (Time.realtimeSinceStartup - r.LastReceiveRealtime > StaleAfter) { why = $"the stream went quiet"; return false; }
+            if (LockSystem.LockQuery.UpdateLockBelongsToPlayer(r.VesselId, Me)) { why = $"this game simulates it"; return false; }
             // Make before break: this game was flying the vessel and has handed it over. Its physics keeps the vessel
             // moving as it was until the new pilot's first sample arrives; drawing it from this game's own last
             // sample instead would freeze it mid-motion (and the game clock often catches up with the shared one at
             // this moment, which makes that sample stale at once) and then snap it across.
-            if (!r.Driving && r.OwnHistory && Time.realtimeSinceStartup - r.OwnSentRealtime < HandoverWait) return false;
+            if (!r.Driving && r.OwnHistory && Time.realtimeSinceStartup - r.OwnSentRealtime < HandoverWait) { why = $"handing over"; return false; }
             vessel = FlightGlobals.FindVessel(r.VesselId);
-            if (vessel == null || !vessel.loaded) return false;
-            if (vessel.packed && !CanDrivePacked(vessel)) return false;
+            if (vessel == null || !vessel.loaded) { why = $"it is not loaded"; return false; }
+            if (vessel.packed && !CanDrivePacked(vessel)) { why = $"it is packed and kept on the ground, or in warp"; return false; }
             // Bound to another object: let go, and the next check binds to this one. ReferenceEquals, because Unity's
             // == says a destroyed vessel (one LMP just reloaded from new ship data) equals null, and the replica would
             // keep "driving" the dead object while the new copy flew on its own.
-            if (r.Driving && !ReferenceEquals(r.FlyByWireVessel, vessel)) return false;
+            if (r.Driving && !ReferenceEquals(r.FlyByWireVessel, vessel)) { why = $"the vessel was replaced by a new copy"; return false; }
             return true;
         }
 
         /// <summary>
         /// A loaded vessel that is packed (on rails) while flying at normal speed, e.g. a stage that just separated on
         /// the other player's game and has not started its physics here yet. It is placed from the stream through its
-        /// orbit, so it appears where it really is and unpacks with the right velocity. On rails warp both games
-        /// propagate the same orbit, and landed vessels stay put, so those are left alone.
+        /// orbit, so it appears where it really is and unpacks with the right velocity. That works only for a vessel
+        /// KSP moves along its orbit while packed: KSP decides once, as it packs the vessel, whether it stays put on
+        /// the ground (orbit driver idle) or follows its orbit. The landed flag itself is no guide meanwhile: LMP
+        /// writes the pilot's reported values into it, and for a kerbal leaving a ship on the pad it flipped several
+        /// times within 0.3 s. On rails warp both games propagate the same orbit, so those are left alone too.
         /// </summary>
         /// <summary>The longest a game that handed a vessel over keeps simulating it while the new pilot's stream starts.</summary>
         private const float HandoverWait = 2f;
 
         private static bool CanDrivePacked(Vessel vessel) =>
-            !vessel.LandedOrSplashed && (TimeWarp.CurrentRateIndex == 0 || TimeWarp.WarpMode == TimeWarp.Modes.LOW);
+            vessel.orbitDriver != null && vessel.orbitDriver.updateMode == OrbitDriver.UpdateMode.UPDATE &&
+            (TimeWarp.CurrentRateIndex == 0 || TimeWarp.WarpMode == TimeWarp.Modes.LOW);
 
         /// <summary>Pose a replica should have at the current game time.</summary>
         /// <summary>

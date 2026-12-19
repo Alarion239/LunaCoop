@@ -131,8 +131,16 @@ namespace LmpClient.Systems.Coop
 
             foreach (var v in FlightGlobals.VesselsLoaded)
             {
-                if (v == null || v == mine) continue;
+                if (v == null) continue;
                 var known = Holds.TryGetValue(v.id, out var hold);
+                if (v == mine)
+                {
+                    // Docked: our vessel has become part of the one this game was simulating for its pilot, and this
+                    // player a passenger on it. LMP gives up the simulation of a ship someone else flies as it becomes
+                    // our active one, and the pilot's game takes it.
+                    if (known) Holds.Remove(v.id);
+                    continue;
+                }
                 if (known && hold.Tracker.Held && !LockSystem.LockQuery.UpdateLockBelongsToPlayer(v.id, me))
                 {
                     // Taken back (the pilot took it, or the lock passed on when someone left): nothing to give back.

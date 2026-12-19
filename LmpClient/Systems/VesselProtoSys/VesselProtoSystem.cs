@@ -240,8 +240,10 @@ namespace LmpClient.Systems.VesselProtoSys
                     //turn here; decouples and undocks are replayed at their game time and the ship data can be due
                     //first. Applying it now would rebuild the vessel being separated (the separation then finds
                     //nothing to separate) or load the new piece before the separation creates it a second time.
+                    //Likewise a docking: the joined ship's data would bring the docked vessel's parts a second time.
                     if (VesselDecoupleSys.VesselDecoupleSystem.Singleton.IsPending(keyVal.Key) ||
-                        VesselUndockSys.VesselUndockSystem.Singleton.IsPending(keyVal.Key))
+                        VesselUndockSys.VesselUndockSystem.Singleton.IsPending(keyVal.Key) ||
+                        VesselCoupleSys.VesselCoupleSystem.Singleton.IsPending(keyVal.Key))
                         continue;
 
                     //Delay incoming proto applies briefly after local topology mutations.

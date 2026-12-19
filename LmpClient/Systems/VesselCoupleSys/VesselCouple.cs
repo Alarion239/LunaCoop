@@ -1,7 +1,6 @@
 ﻿using HarmonyLib;
 using LmpClient.Extensions;
 using LmpClient.Systems.VesselRemoveSys;
-using LmpClient.VesselUtilities;
 using LmpCommon.Enums;
 using LmpCommon.Message.Data.Vessel;
 using System;
@@ -34,37 +33,50 @@ namespace LmpClient.Systems.VesselCoupleSys
 
         #endregion
 
-        public bool ProcessCouple()
+        public bool ProcessCouple() => ProcessCouple(VesselId, CoupledVesselId, PartFlightId, CoupledPartFlightId, Trigger);
+
+        public static bool ProcessCouple(VesselCoupleMsgData msgData) =>
+            ProcessCouple(msgData.VesselId, msgData.CoupledVesselId, msgData.PartFlightId, msgData.CoupledPartFlightId, (CoupleTrigger)msgData.Trigger);
+
+        private static bool ProcessCouple(Guid vesselId, Guid coupledVesselId, uint partFlightId, uint coupledPartFlightId, CoupleTrigger trigger)
         {
-            _activeVesselIsWeakVessel = FlightGlobals.ActiveVessel && FlightGlobals.ActiveVessel.id == CoupledVesselId;
-            _activeVesselIsDominantVessel = FlightGlobals.ActiveVessel && FlightGlobals.ActiveVessel.id == VesselId;
+            if (AlreadyCoupled(vesselId, coupledPartFlightId))
+            {
+                LunaLog.Log($"[LMP]: Vessel {coupledVesselId} is already coupled to {vesselId} here");
+                if (FlightGlobals.FindVessel(coupledVesselId) != null)
+                    VesselRemoveSystem.Singleton.KillVessel(coupledVesselId, false, "Its parts are already part of the vessel it docked to");
+                return true;
+            }
 
-            var coupleResult = ProcessCoupleInternal(VesselId, CoupledVesselId, PartFlightId, CoupledPartFlightId, Trigger);
-            AfterCouplingEvent();
+            _dominantVessel = null;
+            _weakVessel = null;
+            _activeVesselIsWeakVessel = FlightGlobals.ActiveVessel && FlightGlobals.ActiveVessel.id == coupledVesselId;
+            _activeVesselIsDominantVessel = FlightGlobals.ActiveVessel && FlightGlobals.ActiveVessel.id == vesselId;
 
-            if (!coupleResult)
-                VesselRemoveSystem.Singleton.KillVessel(CoupledVesselId, false, "Killing coupled vessel during a undetected coupling");
+            var coupleResult = ProcessCoupleInternal(vesselId, coupledVesselId, partFlightId, coupledPartFlightId, trigger);
+            if (coupleResult)
+                AfterCouplingEvent();
+            else
+                VesselRemoveSystem.Singleton.KillVessel(coupledVesselId, false, "Killing coupled vessel during a undetected coupling");
 
             return coupleResult;
         }
 
-        public static bool ProcessCouple(VesselCoupleMsgData msgData)
+        /// <summary>
+        /// Both vessels are near in this game too, so its own docking ports may have joined them before the other
+        /// game's message came. Then there is nothing left to dock.
+        /// </summary>
+        private static bool AlreadyCoupled(Guid vesselId, uint coupledPartFlightId)
         {
-            _activeVesselIsWeakVessel = FlightGlobals.ActiveVessel && FlightGlobals.ActiveVessel.id == msgData.CoupledVesselId;
-            _activeVesselIsDominantVessel = FlightGlobals.ActiveVessel && FlightGlobals.ActiveVessel.id == msgData.VesselId;
-
-            var coupleResult = ProcessCoupleInternal(msgData.VesselId, msgData.CoupledVesselId, msgData.PartFlightId, msgData.CoupledPartFlightId, (CoupleTrigger)msgData.Trigger);
-            AfterCouplingEvent();
-
-            if (!coupleResult)
-                VesselRemoveSystem.Singleton.KillVessel(msgData.CoupledVesselId, false, "Killing coupled vessel during a undetected coupling");
-
-            return coupleResult;
+            var dominant = FlightGlobals.FindVessel(vesselId);
+            return dominant != null && dominant.loaded && dominant.parts.Exists(p => p != null && p.flightID == coupledPartFlightId);
         }
 
         private static bool ProcessCoupleInternal(Guid vesselId, Guid coupledVesselId, uint partFlightId, uint coupledPartFlightId, CoupleTrigger trigger)
         {
-            if (!VesselCommon.DoVesselChecks(vesselId))
+            //Not VesselCommon.DoVesselChecks: that refuses updates of vessels whose controls or simulation are ours, and
+            //docking is done by the game that simulates the two, also when one of them is ours (see HandleMessage).
+            if (VesselRemoveSystem.Singleton.VesselWillBeKilled(vesselId))
                 return false;
 
             //If the coupling is against our OWN vessel we must FORCE the loading
