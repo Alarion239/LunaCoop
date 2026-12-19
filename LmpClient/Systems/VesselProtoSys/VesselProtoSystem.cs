@@ -61,6 +61,7 @@ namespace LmpClient.Systems.VesselProtoSys
 
             GameEvents.onFlightReady.Add(VesselProtoEvents.FlightReady);
             GameEvents.onGameSceneLoadRequested.Add(VesselProtoEvents.OnSceneRequested);
+            GameEvents.onGameStateSaved.Add(VesselProtoEvents.GameSaved);
 
             GameEvents.OnTriggeredDataTransmission.Add(VesselProtoEvents.TriggeredDataTransmission);
             GameEvents.OnExperimentStored.Add(VesselProtoEvents.ExperimentStored);
@@ -85,6 +86,7 @@ namespace LmpClient.Systems.VesselProtoSys
 
             GameEvents.onFlightReady.Remove(VesselProtoEvents.FlightReady);
             GameEvents.onGameSceneLoadRequested.Remove(VesselProtoEvents.OnSceneRequested);
+            GameEvents.onGameStateSaved.Remove(VesselProtoEvents.GameSaved);
 
             GameEvents.OnTriggeredDataTransmission.Remove(VesselProtoEvents.TriggeredDataTransmission);
             GameEvents.OnExperimentStored.Remove(VesselProtoEvents.ExperimentStored);

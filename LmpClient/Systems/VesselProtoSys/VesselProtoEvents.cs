@@ -65,6 +65,31 @@ namespace LmpClient.Systems.VesselProtoSys
                 //When quitting flight send the vessel one last time
                 VesselProtoSystem.Singleton.MessageSender.SendVesselMessage(FlightGlobals.ActiveVessel, reason: "Leaving flight scene");
             }
+
+            KeepThePresent(requestedScene);
+        }
+
+        private int _savedFrame = -1;
+
+        public void GameSaved(Game game) => _savedFrame = UnityEngine.Time.frameCount;
+
+        /// <summary>
+        /// Leaving flight for the Space Center or the Tracking Station, the game's own record of its vessels must be the
+        /// present one. KSP's pause menu saves first; its crash results dialog and "exit without saving" do not, and
+        /// KSP then goes back to its vessels as they were at the last save (a ship in orbit was back on the launch
+        /// pad). In multiplayer that is no private rewind: the next flight of that ship sends the old state to
+        /// everyone. So every such exit keeps the present, as the pause menu does. Reverts are not affected: they go
+        /// back to flight, or to the editor with their own save, and loading a shared save reconnects through the main
+        /// menu.
+        /// </summary>
+        private void KeepThePresent(GameScenes requestedScene)
+        {
+            if (!HighLogic.LoadedSceneIsFlight || !FlightGlobals.ready) return;
+            if (requestedScene != GameScenes.SPACECENTER && requestedScene != GameScenes.TRACKSTATION) return;
+            if (_savedFrame == UnityEngine.Time.frameCount) return; // the pause menu (or KSP's recovery) just saved
+
+            LunaLog.Log($"[LMP]: Leaving flight for {requestedScene} without a save: saving the present first, as the pause menu does");
+            GamePersistence.SaveGame(HighLogic.CurrentGame.Updated(), "persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
         }
 
         /// <summary>

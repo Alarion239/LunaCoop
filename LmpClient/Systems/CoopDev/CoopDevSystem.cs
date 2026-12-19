@@ -383,8 +383,12 @@ namespace LmpClient.Systems.CoopDev
                     NetworkConnection.Disconnect("coop-dev disconnect");
                     return "ok";
                 case "scene":
-                    // As the pause menu does: without it KSP goes back to its vessels as they were at launch.
-                    if (HighLogic.LoadedSceneIsFlight) GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+                    // "scene <name>" leaves as the pause menu does (saving first); "scene <name> nosave" as KSP's crash
+                    // results dialog and "exit without saving" do.
+                    var sceneArgs = arg.Split(' ');
+                    if (HighLogic.LoadedSceneIsFlight && !(sceneArgs.Length > 1 && sceneArgs[1] == "nosave"))
+                        GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+                    arg = sceneArgs[0];
                     switch (arg)
                     {
                         case "spacecenter": HighLogic.LoadScene(GameScenes.SPACECENTER); break;
@@ -878,6 +882,15 @@ namespace LmpClient.Systems.CoopDev
                         if (l == null) return arg + " flies nothing";
                         Windows.Coop.CoopWindow.Join(l.VesselId);
                         return "joining " + arg;
+                    }
+                case "where":
+                    {
+                        // where <id>: this game's own idea of a vessel, in any scene: the live vessel and the saved state.
+                        var w = FlightGlobals.Vessels.Find(v => v != null && v.id.ToString().StartsWith(arg));
+                        var proto = HighLogic.CurrentGame?.flightState?.protoVessels?.Find(p => p != null && p.vesselID.ToString().StartsWith(arg));
+                        var live = w == null ? "no vessel" : $"vessel sit={w.situation} alt={w.altitude.ToString("F0", CultureInfo.InvariantCulture)} sma={w.orbit?.semiMajorAxis.ToString("F0", CultureInfo.InvariantCulture)} loaded={w.loaded}";
+                        var saved = proto == null ? "no saved state" : $"saved sit={proto.situation} sma={proto.orbitSnapShot?.semiMajorAxis.ToString("F0", CultureInfo.InvariantCulture)}";
+                        return live + " | " + saved;
                     }
                 case "switch":
                     {
